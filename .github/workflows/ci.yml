@@ -1,0 +1,22 @@
+# The bootstrap's unit tests (node:test, no dependencies). The reusable workflows themselves are
+# checked by running in a repo that calls them (agent-evals) before a tag moves.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm test

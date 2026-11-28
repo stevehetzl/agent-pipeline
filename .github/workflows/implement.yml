@@ -7,7 +7,7 @@
 # agent-found bugs are queued at once, everything else waits for the owner's `agent` label.
 #
 # The caller is a workflow_dispatch workflow with an `issue` input and a `concurrency:
-# implement` group; see examples/callers/implement.yml.
+# implement` group; see templates/callers/implement.yml.
 name: Implement
 
 on:

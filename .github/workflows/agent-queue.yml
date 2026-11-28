@@ -11,7 +11,7 @@
 # merging marks its issue `agent-stuck`, so the agent doesn't simply redo it.
 #
 # The caller holds the triggers (issues labeled, pull_request closed/labeled, workflow_dispatch,
-# a schedule) and a `concurrency: agent-queue` group; see examples/callers/agent-queue.yml. The
+# a schedule) and a `concurrency: agent-queue` group; see templates/callers/agent-queue.yml. The
 # github context here is the caller's, so the event checks below work unchanged.
 name: Agent queue
 

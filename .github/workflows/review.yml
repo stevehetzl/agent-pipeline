@@ -6,7 +6,7 @@
 # opened by the owner or the Claude app, with the owner's comments only).
 #
 # The caller runs on pull_request (opened, synchronize, ready_for_review, reopened) with a
-# per-PR `concurrency` group that cancels in progress; see examples/callers/review.yml. Its name
+# per-PR `concurrency` group that cancels in progress; see templates/callers/review.yml. Its name
 # must match the `review_workflow` input of auto-merge (default "Review").
 name: Review
 

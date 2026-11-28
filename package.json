@@ -1,0 +1,12 @@
+{
+    "name": "agent-pipeline",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "test": "node --test test/",
+        "new-project": "node bin/new-project.mjs"
+    },
+    "engines": {
+        "node": ">=22"
+    }
+}

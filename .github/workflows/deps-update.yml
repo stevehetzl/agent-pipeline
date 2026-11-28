@@ -13,7 +13,7 @@
 # still open are closed as superseded.
 #
 # The caller runs monthly and by hand, with a `concurrency: deps-update` group; see
-# examples/callers/deps-update.yml. The repo needs a `dependencies` label.
+# templates/callers/deps-update.yml. The repo needs a `dependencies` label.
 name: Monthly dependency updates
 
 on:

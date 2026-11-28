@@ -12,7 +12,7 @@
 # upstream release notes.
 #
 # The caller runs on workflow_run (completed) of the review and CI workflows and on
-# workflow_dispatch with a `pr` input; see examples/callers/revise.yml. Checkout keeps no
+# workflow_dispatch with a `pr` input; see templates/callers/revise.yml. Checkout keeps no
 # credentials, so the agent's push uses the Claude app's token, which starts CI and the review.
 name: Revise
 

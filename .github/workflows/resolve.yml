@@ -10,7 +10,7 @@
 #
 # The caller runs on workflow_run (completed) of CI on the default branch, on a schedule (a
 # merge with the workflow token fires no workflow_run), and on workflow_dispatch with an optional
-# `pr`, with a `concurrency: resolve` group; see examples/callers/resolve.yml.
+# `pr`, with a `concurrency: resolve` group; see templates/callers/resolve.yml.
 name: Resolve conflicts
 
 on:

@@ -7,7 +7,7 @@
 #
 # The caller runs on workflow_run (completed) of the workflows it watches, and on
 # workflow_dispatch with a `run_id` (for runs started with the workflow token, which fire no
-# workflow_run, e.g. an E2E run a deploy started); see examples/callers/repair.yml.
+# workflow_run, e.g. an E2E run a deploy started); see templates/callers/repair.yml.
 name: Repair
 
 on:

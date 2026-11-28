@@ -9,7 +9,7 @@
 # alerts are never automated: only the owner can rotate a credential.
 #
 # The caller runs on a schedule (Actions has no trigger for new alerts) and by hand, with a
-# `concurrency: security-fix` group; see examples/callers/security-fix.yml. With nothing new the
+# `concurrency: security-fix` group; see templates/callers/security-fix.yml. With nothing new the
 # pick step ends the run in seconds. At most `max_alerts` per run (most severe first); an alert
 # an open PR or issue already names is skipped. Alert text is third-party data.
 name: Security fix

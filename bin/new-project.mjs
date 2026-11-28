@@ -1,0 +1,544 @@
+#!/usr/bin/env node
+// Stands up a repo for the agent pipeline, or brings an existing one up to date: the repo, its
+// settings, the labels, a board, the caller workflows, starter AGENTS.md/CLAUDE.md, a ruleset on
+// the default branch, the secrets, and the repo registered in agent-evals. Then it lists the
+// steps only a person can do. Idempotent: every step checks first, so a second run changes
+// nothing. `--dry-run` only reads and says what it would do.
+//
+// Uses the `gh` CLI (signed in as the owner) and git; no npm packages. Secret values are read
+// from a KEY=VALUE file (`--secrets-file`) and passed to `gh secret set` on stdin, never printed.
+//
+//   node bin/new-project.mjs <name> [options]       (see --help)
+
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '..');
+
+const HELP = `Usage: node bin/new-project.mjs <name> [options]
+
+  --owner <login>          GitHub owner (default: the signed-in gh user)
+  --description <text>     The repo's description (for a new repo)
+  --private                Make a new repo private (default public)
+  --board <number>         Use this existing board (default: find or make one named <name>)
+  --node <version>         Set up this Node version in the agent workflows (e.g. 22)
+  --node-file <path>       ... or read it from this file (e.g. .nvmrc)
+  --checks <text>          How the agent installs and checks the repo, with the exact commands
+                           (default: npm ci, then lint, test and build)
+  --never <text>           Repo-specific things the agents must never do
+  --focus <text>           Repo-specific things the review should look for (Markdown bullets)
+  --held <paths>           Paths a person must merge, space-separated (default: .github/)
+  --ci <name>              The CI workflow's name (default: CI)
+  --ci-file <stem>         The CI workflow's file name without .yml, for agent-evals (default: ci)
+  --required-check <name>  A CI job the default branch's ruleset requires (repeatable)
+  --npm-projects <text>    The npm projects the monthly update agent updates (default: the root)
+  --ref <tag>              The agent-pipeline tag the callers pin (default: v1)
+  --secrets-file <path>    KEY=VALUE file with CLAUDE_CODE_OAUTH_TOKEN (and PROJECTS_TOKEN)
+  --evals <dir>            An agent-evals checkout to register the repo in (default:
+                           ~/dev/agent-evals if it exists; "none" to skip)
+  --dry-run                Read only: say what would be done
+  --help`;
+
+// ---- arguments
+
+function parse_args(argv) {
+    const o = { required_checks: [] };
+    const rest = [];
+    for (let i = 0; i < argv.length; i++) {
+        const a = argv[i];
+        const val = () => {
+            if (i + 1 >= argv.length) fail(`${a} needs a value`);
+            return argv[++i];
+        };
+        if (a === '--help' || a === '-h') o.help = true;
+        else if (a === '--dry-run') o.dry_run = true;
+        else if (a === '--private') o.private = true;
+        else if (a === '--owner') o.owner = val();
+        else if (a === '--description') o.description = val();
+        else if (a === '--board') o.board = Number(val());
+        else if (a === '--node') o.node = val();
+        else if (a === '--node-file') o.node_file = val();
+        else if (a === '--checks') o.checks = val();
+        else if (a === '--never') o.never = val();
+        else if (a === '--focus') o.focus = val();
+        else if (a === '--held') o.held = val();
+        else if (a === '--ci') o.ci = val();
+        else if (a === '--ci-file') o.ci_file = val();
+        else if (a === '--required-check') o.required_checks.push(val());
+        else if (a === '--npm-projects') o.npm_projects = val();
+        else if (a === '--ref') o.ref = val();
+        else if (a === '--secrets-file') o.secrets_file = val();
+        else if (a === '--evals') o.evals = val();
+        else if (a.startsWith('--')) fail(`Unknown option ${a}`);
+        else rest.push(a);
+    }
+    o.name = rest[0];
+    return o;
+}
+
+function fail(msg) {
+    console.error(`new-project: ${msg}`);
+    process.exit(1);
+}
+
+// ---- helpers
+
+function run(cmd, args, { input, cwd, allow_fail = false } = {}) {
+    try {
+        return execFileSync(cmd, args, {
+            encoding: 'utf8',
+            input,
+            cwd,
+            stdio: ['pipe', 'pipe', 'pipe']
+        }).trim();
+    } catch (e) {
+        if (allow_fail) return null;
+        const err = (e.stderr || e.message || '').toString().trim();
+        fail(
+            `${cmd} ${args.slice(0, 3).join(' ')}… failed: ${err.split('\n').slice(-3).join(' ')}`
+        );
+    }
+}
+
+const gh = (args, opts) => run('gh', args, opts);
+const gh_json = (args, opts) => {
+    const out = gh(args, opts);
+    return out === null || out === '' ? null : JSON.parse(out);
+};
+
+/** Indents every line of `text` by `n` spaces (a YAML block scalar's body). */
+export function indent(text, n) {
+    const pad = ' '.repeat(n);
+    return String(text)
+        .trim()
+        .split('\n')
+        .map(l => (l.trim() ? pad + l.trim() : ''))
+        .join('\n');
+}
+
+/** The pipeline's labels: name, colour, description. */
+export const LABELS = [
+    ['agent', '5319e7', 'Queued for the cloud agent (added by the owner)'],
+    ['agent-pr', '1d76db', 'A PR opened by the cloud agent'],
+    ['agent-stuck', 'b60205', "The agent couldn't finish; needs the owner"],
+    ['agent-found', 'c5def5', 'Filed by an agent while working something else'],
+    ['agent-fix', '5319e7', 'Owner asks the agents to revise or resolve this PR'],
+    ['review-ok', '0e8a16', 'The Claude review found no real problems'],
+    ['review-changes', 'd93f0b', 'The Claude review asked for changes'],
+    ['needs-owner', 'fbca04', 'Waiting for the owner to merge or decide'],
+    ['hold', '000000', "Don't auto-merge: needs the owner"],
+    ['you', 'f9d0c4', 'A person has to do this'],
+    ['dependencies', '0366d6', 'Dependency updates'],
+    ['security', 'ee0701', 'Security fix or triage'],
+    ['bug', 'd73a4a', "Something isn't working"],
+    ['enhancement', 'a2eeef', 'New feature or request'],
+    ['chore', 'cccccc', 'Maintenance'],
+    ['documentation', '0075ca', 'Improvements or additions to documentation']
+];
+
+/** Fills a caller template's placeholders. Pure, for tests. */
+export function fill_template(text, s) {
+    const node = s.node_file
+        ? `node_version_file: ${s.node_file}`
+        : s.node
+          ? `node_version: '${s.node}'`
+          : "node_version: ''";
+    return text
+        .replaceAll('__NODE__', node)
+        .replaceAll('__CHECKS__', indent(s.checks, 8))
+        .replaceAll('__NEVER__', indent(s.never || '(nothing beyond the standard list)', 8))
+        .replaceAll('__FOCUS__', indent(s.focus || '- (nothing beyond the standard list)', 8))
+        .replaceAll('__HELD_PATHS__', indent(s.held.split(/\s+/).filter(Boolean).join('\n'), 8))
+        .replaceAll('__BOARD__', String(s.board || 0))
+        .replaceAll('__CI__', s.ci)
+        .replaceAll('__REF__', s.ref)
+        .replaceAll('__NPM_PROJECTS__', s.npm_projects.replaceAll("'", "''"));
+}
+
+/** KEY=VALUE lines (# comments, optional quotes) → an object. Pure, for tests. */
+export function parse_env(text) {
+    const out = {};
+    for (const line of text.split('\n')) {
+        const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
+        if (!m || line.trim().startsWith('#')) continue;
+        let v = m[2];
+        if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+            v = v.slice(1, -1);
+        }
+        out[m[1]] = v;
+    }
+    return out;
+}
+
+// ---- the steps
+
+const manual = [];
+let dry = false;
+
+function step(title) {
+    console.log(`\n${title}`);
+}
+function did(msg) {
+    console.log(`  ${dry ? 'would' : '+'} ${msg}`);
+}
+function ok(msg) {
+    console.log(`  = ${msg}`);
+}
+
+function ensure_repo(o, full) {
+    step(`Repo ${full}`);
+    const repo = gh_json(['repo', 'view', full, '--json', 'name,defaultBranchRef,visibility'], {
+        allow_fail: true
+    });
+    if (repo) {
+        ok(`exists (${repo.visibility.toLowerCase()})`);
+        return repo.defaultBranchRef?.name || null;
+    }
+    did(`create it (${o.private ? 'private' : 'public'})`);
+    if (!dry) {
+        const args = ['repo', 'create', full, o.private ? '--private' : '--public'];
+        if (o.description) args.push('--description', o.description);
+        gh(args);
+    }
+    return null;
+}
+
+function ensure_settings(full) {
+    step('Settings');
+    const r = gh_json(['api', `repos/${full}`], { allow_fail: true });
+    const want = { allow_auto_merge: true, delete_branch_on_merge: true, allow_merge_commit: true };
+    const off = Object.entries(want).filter(([k, v]) => !r || r[k] !== v);
+    if (!off.length) return ok('auto-merge, delete branch on merge, merge commits');
+    did(`set ${off.map(([k]) => k).join(', ')}`);
+    if (dry) return;
+    gh(['api', '-X', 'PATCH', `repos/${full}`, ...off.flatMap(([k, v]) => ['-F', `${k}=${v}`])]);
+    const after = gh_json(['api', `repos/${full}`]);
+    const stuck = Object.entries(want).filter(([k, v]) => after[k] !== v);
+    if (stuck.length) {
+        // GitHub Free has no auto-merge on private repos
+        console.log(
+            `  ! ${stuck.map(([k]) => k).join(', ')} didn't stick (a private repo needs GitHub Pro)`
+        );
+        manual.push(
+            `Auto-merge needs a public repo or GitHub Pro: https://github.com/${full}/settings (without it, the agents' PRs wait for you to merge).`
+        );
+    }
+}
+
+function ensure_labels(full) {
+    step('Labels');
+    const have = new Set(
+        (
+            gh_json(['label', 'list', '-R', full, '--limit', '200', '--json', 'name'], {
+                allow_fail: true
+            }) || []
+        ).map(l => l.name)
+    );
+    const missing = LABELS.filter(([n]) => !have.has(n));
+    if (!missing.length) return ok(`all ${LABELS.length}`);
+    for (const [n, c, d] of missing) {
+        did(`label ${n}`);
+        if (!dry)
+            gh(['label', 'create', n, '-R', full, '--color', c, '--description', d, '--force']);
+    }
+}
+
+function ensure_board(o, owner, full) {
+    step('Board');
+    if (o.board) {
+        ok(`using board ${o.board}`);
+    } else {
+        const list = gh_json([
+            'project',
+            'list',
+            '--owner',
+            owner,
+            '--format',
+            'json',
+            '--limit',
+            '100'
+        ]);
+        const found = (list?.projects || []).find(p => p.title === o.name);
+        if (found) {
+            o.board = found.number;
+            ok(`board ${found.number} "${o.name}"`);
+        } else {
+            did(`create board "${o.name}"`);
+            if (!dry) {
+                o.board = gh_json([
+                    'project',
+                    'create',
+                    '--owner',
+                    owner,
+                    '--title',
+                    o.name,
+                    '--format',
+                    'json'
+                ]).number;
+                console.log(`    board ${o.board}`);
+            }
+        }
+    }
+    if (o.board && !dry) {
+        // Linking twice is harmless
+        gh(['project', 'link', String(o.board), '--owner', owner, '--repo', full], {
+            allow_fail: true
+        });
+    }
+    manual.push(
+        `Turn on the board's auto-add: https://github.com/users/${owner}/projects/${o.board || '<n>'}/workflows` +
+            ` → "Auto-add to project" → Edit → filter \`is:issue is:open\` → Save and turn on.`
+    );
+}
+
+function ensure_files(o, owner, full, default_branch) {
+    step('Files (callers, AGENTS.md, CLAUDE.md, Dependabot)');
+    const files = {};
+    const tdir = path.join(ROOT, 'templates', 'callers');
+    for (const f of fs.readdirSync(tdir)) {
+        files[`.github/workflows/${f}`] = fill_template(
+            fs.readFileSync(path.join(tdir, f), 'utf8'),
+            o
+        );
+    }
+    files['AGENTS.md'] = fs
+        .readFileSync(path.join(ROOT, 'templates', 'AGENTS.md'), 'utf8')
+        .replaceAll('__NAME__', o.name)
+        .replaceAll('__CHECKS__', o.checks)
+        .replaceAll(
+            '__BOARD_URL__',
+            `https://github.com/users/${owner}/projects/${o.board || '<n>'}`
+        );
+    files['CLAUDE.md'] = '@AGENTS.md\n';
+    files['.github/dependabot.yml'] = fs.readFileSync(
+        path.join(ROOT, 'templates', 'dependabot.yml'),
+        'utf8'
+    );
+
+    const branch = default_branch || 'main';
+    const missing = Object.keys(files).filter(p => {
+        if (!default_branch) return true;
+        return (
+            gh(['api', `repos/${full}/contents/${p}?ref=${branch}`, '--jq', '.sha'], {
+                allow_fail: true
+            }) === null
+        );
+    });
+    if (!missing.length) return ok('all present (existing files are never overwritten)');
+    for (const p of missing) did(p);
+    if (dry) return;
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'new-project-'));
+    run('gh', ['repo', 'clone', full, tmp, '--', '-q']);
+    const empty = !default_branch;
+    const work = empty ? branch : 'agent-pipeline-setup';
+    run('git', ['switch', '-q', '-c', work], { cwd: tmp, allow_fail: true }) ??
+        run('git', ['switch', '-q', work], { cwd: tmp });
+    for (const p of missing) {
+        fs.mkdirSync(path.dirname(path.join(tmp, p)), { recursive: true });
+        fs.writeFileSync(path.join(tmp, p), files[p]);
+    }
+    run('git', ['add', ...missing], { cwd: tmp });
+    run('git', ['commit', '-q', '-m', 'Set up the agent pipeline (stevehetzl/agent-pipeline)'], {
+        cwd: tmp
+    });
+    run('git', ['push', '-q', '-u', 'origin', work], { cwd: tmp });
+    if (empty) {
+        console.log(`    pushed to ${branch}`);
+    } else {
+        const url = gh([
+            'pr',
+            'create',
+            '-R',
+            full,
+            '--base',
+            branch,
+            '--head',
+            work,
+            '--title',
+            'Set up the agent pipeline',
+            '--body',
+            `The caller workflows of [agent-pipeline](https://github.com/stevehetzl/agent-pipeline) (\`@${o.ref}\`), and starter files that were missing: ${missing.map(p => `\`${p}\``).join(', ')}. Existing files weren't touched. Made by \`bin/new-project.mjs\`.`
+        ]);
+        console.log(`    opened ${url}`);
+        manual.push(`Review and merge the setup PR: ${url}`);
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+const RULESET = 'main: PR with CI passing';
+
+function ensure_ruleset(o, full) {
+    step('Ruleset on the default branch');
+    const have = gh_json(['api', `repos/${full}/rulesets`], { allow_fail: true }) || [];
+    if (have.some(r => r.name === RULESET)) return ok(`"${RULESET}"`);
+    did(
+        `create "${RULESET}" (a PR to change it${o.required_checks.length ? `, checks ${o.required_checks.join(', ')}` : ''}; admins bypass)`
+    );
+    if (dry) return;
+    const rules = [
+        { type: 'deletion' },
+        { type: 'non_fast_forward' },
+        {
+            type: 'pull_request',
+            parameters: {
+                required_approving_review_count: 0,
+                dismiss_stale_reviews_on_push: false,
+                require_code_owner_review: false,
+                require_last_push_approval: false,
+                required_review_thread_resolution: false
+            }
+        }
+    ];
+    if (o.required_checks.length) {
+        rules.push({
+            type: 'required_status_checks',
+            parameters: {
+                strict_required_status_checks_policy: false,
+                required_status_checks: o.required_checks.map(context => ({ context }))
+            }
+        });
+    }
+    const body = {
+        name: RULESET,
+        target: 'branch',
+        enforcement: 'active',
+        conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: [] } },
+        rules,
+        // The repo's admins (the owner) can still push docs straight to the default branch
+        bypass_actors: [{ actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'always' }]
+    };
+    const made = gh(['api', '-X', 'POST', `repos/${full}/rulesets`, '--input', '-'], {
+        input: JSON.stringify(body),
+        allow_fail: true
+    });
+    if (made === null) {
+        // GitHub Free has no rulesets on private repos
+        console.log('  ! could not create it (a private repo needs GitHub Pro for rulesets)');
+        manual.push(
+            `Protect the default branch: make the repo public, or with GitHub Pro add a ruleset requiring a PR (and CI): https://github.com/${full}/settings/rules`
+        );
+    }
+}
+
+function ensure_secrets(o, full) {
+    step('Secrets');
+    const have = new Set(
+        (gh_json(['secret', 'list', '-R', full, '--json', 'name'], { allow_fail: true }) || []).map(
+            s => s.name
+        )
+    );
+    const values = o.secrets_file ? parse_env(fs.readFileSync(o.secrets_file, 'utf8')) : {};
+    for (const name of ['CLAUDE_CODE_OAUTH_TOKEN', 'PROJECTS_TOKEN']) {
+        if (have.has(name)) {
+            ok(name);
+            continue;
+        }
+        if (values[name]) {
+            did(`set ${name} from ${o.secrets_file}`);
+            if (!dry) gh(['secret', 'set', name, '-R', full], { input: values[name] });
+        } else if (name === 'CLAUDE_CODE_OAUTH_TOKEN') {
+            console.log(`  ! ${name} missing`);
+            manual.push(
+                `Set the Claude token: \`claude setup-token\`, then \`gh secret set CLAUDE_CODE_OAUTH_TOKEN -R ${full}\` (or put it in your secrets file and run this again with --secrets-file).`
+            );
+        } else {
+            console.log(
+                `  - ${name} not set (optional: without it the queue works by issue number)`
+            );
+        }
+    }
+}
+
+function ensure_evals(o, full) {
+    step('agent-evals');
+    const dir =
+        o.evals === 'none' ? null : o.evals || path.join(os.homedir(), 'dev', 'agent-evals');
+    if (!dir || !fs.existsSync(path.join(dir, 'scripts', 'projects.mjs'))) {
+        ok('skipped (no agent-evals checkout)');
+        return;
+    }
+    const list = run('node', ['scripts/projects.mjs', 'list'], { cwd: dir, allow_fail: true });
+    if (list === null) {
+        console.log('  ! could not read agent-evals projects (is its .env.local set?)');
+        return;
+    }
+    if (list.split('\n').some(l => l.split(/\s+/)[0] === o.name)) return ok(`project ${o.name}`);
+    did(`register project ${o.name}`);
+    if (dry) return;
+    run(
+        'node',
+        [
+            'scripts/projects.mjs',
+            'add',
+            o.name,
+            '--repo',
+            full,
+            '--workflows',
+            'implement,review,revise,repair,resolve,security-fix,deps-update',
+            '--agent-pr-label',
+            'agent-pr',
+            '--ci',
+            o.ci_file
+        ],
+        { cwd: dir }
+    );
+}
+
+// ---- main
+
+function main() {
+    const o = parse_args(process.argv.slice(2));
+    if (o.help || !o.name) {
+        console.log(HELP);
+        process.exit(o.help ? 0 : 1);
+    }
+    if (!/^[A-Za-z0-9._-]+$/.test(o.name)) fail(`Not a repo name: ${o.name}`);
+    dry = Boolean(o.dry_run);
+    o.checks ||=
+        '`npm ci --no-audit --no-fund`, then `npm run lint`, `npm test` and `npm run build`.';
+    o.never ||= '';
+    o.focus ||= '';
+    o.held ||= '.github/';
+    o.ci ||= 'CI';
+    o.ci_file ||= 'ci';
+    o.ref ||= 'v1';
+    o.npm_projects ||= '`.` (the repo root)';
+    if (o.secrets_file && !fs.existsSync(o.secrets_file)) fail(`No such file: ${o.secrets_file}`);
+
+    const owner = o.owner || gh(['api', 'user', '--jq', '.login']);
+    const full = `${owner}/${o.name}`;
+    console.log(`${dry ? 'Dry run: ' : ''}setting up ${full} for the agent pipeline (@${o.ref})`);
+
+    const default_branch = ensure_repo(o, full);
+    if (
+        dry &&
+        !default_branch &&
+        !gh_json(['repo', 'view', full, '--json', 'name'], { allow_fail: true })
+    ) {
+        console.log('\n(The rest needs the repo; a real run makes it first.)');
+    } else {
+        ensure_settings(full);
+        ensure_labels(full);
+        ensure_board(o, owner, full);
+        ensure_files(o, owner, full, default_branch);
+        ensure_ruleset(o, full);
+        ensure_secrets(o, full);
+        ensure_evals(o, full);
+    }
+
+    manual.unshift(
+        `Install the Claude GitHub app on ${full}: https://github.com/settings/installations → Claude → Configure → add the repo → Save.`
+    );
+    manual.push(
+        'If it has a frontend to host: import the repo in Vercel (or your host); see agent-evals#18 for checking deploys.'
+    );
+    console.log('\nSteps only a person can do:');
+    manual.forEach((m, i) => console.log(`  ${i + 1}. ${m}`));
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) main();

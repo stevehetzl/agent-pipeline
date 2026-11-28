@@ -1,9 +1,9 @@
-# Copy to .github/workflows/automerge.yml. `workflows:` names your CI workflow and "Review".
+# Made by agent-pipeline's bin/new-project.mjs; settings are the `with:` inputs.
 name: Auto-merge
 
 on:
   workflow_run:
-    workflows: [CI, Review]
+    workflows: [__CI__, Review]
     types: [completed]
   push:
     branches: [main]
@@ -25,8 +25,8 @@ concurrency:
 
 jobs:
   automerge:
-    uses: stevehetzl/agent-pipeline/.github/workflows/automerge.yml@v1
+    uses: stevehetzl/agent-pipeline/.github/workflows/automerge.yml@__REF__
     with:
       branch: ${{ inputs.branch }}
       held_paths: |
-        .github/
+__HELD_PATHS__

@@ -1,4 +1,4 @@
-# Copy to .github/workflows/agent-queue.yml (the file name the other workflows start).
+# Made by agent-pipeline's bin/new-project.mjs; settings are the `with:` inputs.
 name: Agent queue
 
 on:
@@ -22,8 +22,8 @@ concurrency:
 
 jobs:
   queue:
-    uses: stevehetzl/agent-pipeline/.github/workflows/agent-queue.yml@v1
+    uses: stevehetzl/agent-pipeline/.github/workflows/agent-queue.yml@__REF__
     with:
-      project_number: 0 # your board's number, to work issues in board order
+      project_number: __BOARD__
     secrets:
       PROJECTS_TOKEN: ${{ secrets.PROJECTS_TOKEN }}

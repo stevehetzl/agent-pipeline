@@ -20,7 +20,7 @@
 #
 # The caller runs on workflow_run (completed) of the CI and review workflows, on push to the
 # default branch, and on workflow_dispatch with a `branch` input, with a `concurrency` group per
-# branch; see examples/callers/automerge.yml.
+# branch; see templates/callers/automerge.yml.
 name: Auto-merge
 
 on:

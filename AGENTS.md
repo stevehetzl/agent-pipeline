@@ -19,7 +19,12 @@ The first repo to use it is agent-evals (`~/dev/agent-evals`); InvokeDB switches
   labels and deploy workflow are inputs, with InvokeDB's values as the reference.
 - Callers pin a tag (`@v1`), never `@main`, so a bad change can't break every repo at once.
   Tag only after a change has run in at least one repo.
-- `claude-code-action` refuses a workflow that differs from the default branch's copy; check how
-  that works for a reusable workflow before building on it.
+- `claude-code-action` trades the job's OIDC token for the Claude app's token on Anthropic's
+  server, which refuses a workflow that isn't on the default branch
+  (`workflow_not_found_on_default_branch`). **It works from a reusable workflow in this repo
+  called by another repo** (checked 2026-11-28, #1: agent-evals' `pipeline-probe.yml` → `probe.yml`
+  here, "App token successfully obtained"), with both files on their default branches. The caller
+  needs `id-token: write` and the Claude app installed on its repo; the caller passes
+  `CLAUDE_CODE_OAUTH_TOKEN` (secrets are per repo; nothing reads one back).
 - Every change has an issue on the board (https://github.com/users/stevehetzl/projects/3); branch
   `<issue>-<slug>`, PR with `Closes #N`. No Claude attribution in commits or PRs.

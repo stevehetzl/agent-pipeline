@@ -49,14 +49,16 @@ Callers pin a tag (`@v1`), so a change here reaches a repo only when it moves to
 
 ## Status
 
-Being extracted from InvokeDB. The plan is on the
-[agent-pipeline board](https://github.com/users/stevehetzl/projects/3):
+**`v1`** (2026-11-28): the nine workflows, extracted from InvokeDB (#1) and running in
+[agent-evals](https://github.com/stevehetzl/agent-evals) (#3), where an `agent` issue went
+through queue → implement → CI → review → auto-merge with no one touching it
+(stevehetzl/agent-evals#22, PR #23). The plan is on the
+[agent-pipeline board](https://github.com/users/stevehetzl/projects/3); next:
 
-1. The nine workflows are here (#1). Not tagged yet: `v1` comes once they run in agent-evals.
-2. A bootstrap script and an agent-agnostic playbook: repo, labels, board, ruleset, secrets,
-   callers, starter `AGENTS.md`, and the repo registered in agent-evals; then the steps only a
-   person can do (the Claude GitHub app, the board's auto-add, Vercel).
-3. agent-evals adopts it first; InvokeDB switches over last.
+- A bootstrap script and an agent-agnostic playbook (#2): repo, labels, board, ruleset, secrets,
+  callers, starter `AGENTS.md`, and the repo registered in agent-evals; then the steps only a
+  person can do (the Claude GitHub app, the board's auto-add, Vercel).
+- InvokeDB switches over to the shared workflows (#4).
 
 ## License
 

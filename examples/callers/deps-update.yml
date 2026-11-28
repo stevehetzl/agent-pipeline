@@ -1,0 +1,28 @@
+# Copy to .github/workflows/deps-update.yml. The repo needs a `dependencies` label.
+name: Monthly dependency updates
+
+on:
+  schedule:
+    - cron: '0 9 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+concurrency:
+  group: deps-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    uses: stevehetzl/agent-pipeline/.github/workflows/deps-update.yml@v1
+    with:
+      node_version_file: .nvmrc
+      projects: '`.` (the app)'
+      checks: >-
+        `npm ci --no-audit --no-fund`, then `npm run lint`, `npm test` and `npm run build`
+        must pass.
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

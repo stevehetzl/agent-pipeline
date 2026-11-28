@@ -1,0 +1,30 @@
+# A throwaway probe for #1: does claude-code-action run inside a reusable workflow called from
+# another repo? Its app-token exchange is checked by Anthropic's server
+# ("workflow_not_found_on_default_branch"), and a reusable workflow's OIDC token names both the
+# caller (workflow_ref) and this file (job_workflow_ref). One cheap turn answers which it checks.
+# Remove once the answer is in AGENTS.md.
+name: Probe
+
+on:
+    workflow_call:
+        secrets:
+            CLAUDE_CODE_OAUTH_TOKEN:
+                required: true
+
+permissions:
+    contents: read
+    id-token: write
+
+jobs:
+    probe:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  persist-credentials: false
+            - uses: anthropics/claude-code-action@v1
+              with:
+                  claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+                  prompt: 'Reply with the single word: ok'
+                  claude_args: --max-turns 1

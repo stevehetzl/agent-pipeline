@@ -1,0 +1,202 @@
+# Merges PRs by itself when it's safe, so nobody has to click merge. Runs after CI or the review
+# finishes, so whichever finishes last does the merge. Two kinds of PR qualify:
+#
+# 1. A PR into the default branch from the repo itself, when all of these hold:
+#    - CI passed on the PR's head commit
+#    - the review ran on that commit and labelled the PR review-ok
+#    - it has no `hold` label (the owner's opt-out)
+#    - it touches none of `held_paths`; such a PR is labelled needs-owner and left alone
+# 2. A repair run's fix PR (claude/fix-*, opened by the Claude app) into a feature branch, when
+#    CI passed and the review labelled it review-ok.
+#
+# A merge made with the workflow token starts no workflows: give `ci_workflow_file` (a CI that
+# can be dispatched) to start CI on the branch merged into, e.g. when a deploy follows CI. It
+# also doesn't apply the PR's Closes/Fixes, so this closes the linked issues itself.
+#
+# A merge refused because the default branch moved a moment before is retried. And since
+# nothing else would wake a PR whose merge failed, every push to the default branch and every
+# CI run on it sweeps: it starts the caller again (workflow_dispatch with `branch`) for each open
+# review-ok PR, whose own checks above then decide.
+#
+# The caller runs on workflow_run (completed) of the CI and review workflows, on push to the
+# default branch, and on workflow_dispatch with a `branch` input, with a `concurrency` group per
+# branch; see examples/callers/automerge.yml.
+name: Auto-merge
+
+on:
+  workflow_call:
+    inputs:
+      branch:
+        description: The PR's head branch to try (the caller's workflow_dispatch input)
+        type: string
+        default: ''
+      held_paths:
+        description: >-
+          Paths (prefixes, or globs with *) that a person must merge into the default branch,
+          separated by spaces or newlines
+        type: string
+        default: .github/
+      ci_workflow:
+        description: The CI workflow's name, as workflow_run reports it
+        type: string
+        default: CI
+      review_workflow:
+        description: The review workflow's name
+        type: string
+        default: Review
+      ci_workflow_file:
+        description: A CI workflow file with workflow_dispatch, started on the branch merged into; empty for none
+        type: string
+        default: ''
+      automerge_workflow:
+        description: The caller's own file, started again by the sweep
+        type: string
+        default: automerge.yml
+      queue_workflow:
+        description: The agent queue's file, poked when an agent PR merges or is parked
+        type: string
+        default: agent-queue.yml
+      default_branch:
+        type: string
+        default: main
+
+permissions: {}
+
+jobs:
+  sweep:
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.name == inputs.ci_workflow &&
+       github.event.workflow_run.head_branch == inputs.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+      actions: write # start the caller for each ready PR
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SELF: ${{ inputs.automerge_workflow }}
+      DEFAULT_BRANCH: ${{ inputs.default_branch }}
+    steps:
+      - name: Try again on every open review-ok PR
+        run: |
+          set -euo pipefail
+          R="$GITHUB_REPOSITORY"
+          branches=$(gh pr list -R "$R" --state open --label review-ok --limit 50 \
+            --json headRefName,labels,isCrossRepository --jq '.[]
+              | select(.isCrossRepository | not)
+              | select(.labels | map(.name) | (index("hold") or index("needs-owner")) | not)
+              | .headRefName')
+          [ -n "$branches" ] || { echo "No ready PRs"; exit 0; }
+          for b in $branches; do
+            echo "Starting auto-merge for $b"
+            gh workflow run "$SELF" -R "$R" --ref "$DEFAULT_BRANCH" -f branch="$b"
+          done
+
+  automerge:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.branch != '' &&
+       inputs.branch != inputs.default_branch) ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.head_branch != inputs.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write # labels, and closing the issues a merged PR links
+      actions: write # start CI on the branch merged into, poke the queue
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: ${{ github.event.workflow_run.head_branch || inputs.branch }}
+      HELD_PATHS: ${{ inputs.held_paths }}
+      CI_WORKFLOW: ${{ inputs.ci_workflow }}
+      REVIEW_WORKFLOW: ${{ inputs.review_workflow }}
+      CI_FILE: ${{ inputs.ci_workflow_file }}
+      QUEUE: ${{ inputs.queue_workflow }}
+      DEFAULT_BRANCH: ${{ inputs.default_branch }}
+    steps:
+      - name: Merge if every condition holds
+        run: |
+          set -euo pipefail
+          set -f # HELD_PATHS holds globs: match them, don't expand them
+          R="$GITHUB_REPOSITORY"
+          pr=$(gh pr list -R "$R" --head "$BRANCH" --state open \
+            --json number,baseRefName,headRefOid,author,labels,isDraft --jq '.[0] // empty')
+          [ -n "$pr" ] || { echo "No open PR for $BRANCH"; exit 0; }
+          number=$(jq -r .number <<<"$pr")
+          base=$(jq -r .baseRefName <<<"$pr")
+          sha=$(jq -r .headRefOid <<<"$pr")
+          author=$(jq -r .author.login <<<"$pr")
+          has_label() { jq -e --arg l "$1" '.labels | map(.name) | index($l)' <<<"$pr" >/dev/null; }
+          # An agent PR merged or parked frees the agent's queue (our actions fire no events)
+          next_in_queue() {
+            if has_label agent-pr; then gh workflow run "$QUEUE" -R "$R" --ref "$DEFAULT_BRANCH"; fi
+          }
+
+          if [ "$(jq -r .isDraft <<<"$pr")" = true ]; then echo "PR #$number is a draft"; exit 0; fi
+          if [ "$base" != "$DEFAULT_BRANCH" ] && { [[ "$BRANCH" != claude/fix-* ]] || [ "$author" != app/claude ]; }; then
+            echo "PR #$number targets $base and isn't a repair fix PR: left for a person"; exit 0
+          fi
+          if has_label hold; then echo "PR #$number is on hold"; exit 0; fi
+          if ! has_label review-ok; then echo "PR #$number has no review-ok label (yet)"; exit 0; fi
+
+          # The review clears its label when it starts, so a successful review run on this
+          # commit plus the label means the verdict is for this commit
+          ok_runs() {
+            gh run list -R "$R" -w "$1" --commit "$sha" \
+              --json conclusion --jq 'map(select(.conclusion == "success")) | length'
+          }
+          if [ "$(ok_runs "$CI_WORKFLOW")" -eq 0 ]; then echo "CI hasn't passed on $sha (yet)"; exit 0; fi
+          if [ "$base" = "$DEFAULT_BRANCH" ] && [ "$(ok_runs "$REVIEW_WORKFLOW")" -eq 0 ]; then
+            echo "No finished review of $sha (yet)"; exit 0
+          fi
+
+          if [ "$base" = "$DEFAULT_BRANCH" ]; then
+            held=$(gh api --paginate "repos/$R/pulls/$number/files" --jq '.[].filename' |
+              while read -r f; do
+                for p in $HELD_PATHS; do
+                  case "$f" in ("$p"*|$p) echo "$f"; break ;; esac
+                done
+              done)
+            if [ -n "$held" ]; then
+              echo "PR #$number touches paths a person must merge:"; echo "$held"
+              gh pr edit "$number" -R "$R" --add-label needs-owner
+              next_in_queue
+              exit 0
+            fi
+          fi
+
+          # The default branch moving under the merge (another PR, a docs push) refuses it for a moment
+          for attempt in 1 2 3 4; do
+            if out=$(gh pr merge "$number" -R "$R" --merge --match-head-commit "$sha" 2>&1); then
+              echo "$out"; break
+            fi
+            echo "$out" >&2
+            case "$out" in
+              *"Base branch was modified"* | *"not mergeable"*)
+                [ "$attempt" -lt 4 ] || { echo "Gave up after $attempt tries" >&2; exit 1; }
+                sleep $((attempt * 10)) ;;
+              *) exit 1 ;;
+            esac
+          done
+          echo "Merged PR #$number into $base"
+          # A merge with the workflow token doesn't apply the PR's Closes/Fixes, so close its
+          # issues here, before the queue looks for the next one. Only the default branch closes issues.
+          if [ "$base" = "$DEFAULT_BRANCH" ]; then
+            issues=$(gh pr view "$number" -R "$R" --json closingIssuesReferences |
+              jq -r --arg p "https://github.com/$R/issues/" \
+                '.closingIssuesReferences[] | select(.url | startswith($p)) | .number' ||
+              echo "Couldn't read the issues PR #$number closes" >&2)
+            for n in $issues; do
+              if [ "$(gh issue view "$n" -R "$R" --json state --jq .state)" = OPEN ]; then
+                gh issue close "$n" -R "$R" --reason completed --comment "Closed by #$number." ||
+                  echo "Couldn't close #$n" >&2
+              fi
+            done
+          fi
+          if [ -n "$CI_FILE" ]; then gh workflow run "$CI_FILE" -R "$R" --ref "$base"; fi
+          if [ "$base" = "$DEFAULT_BRANCH" ]; then next_in_queue; fi

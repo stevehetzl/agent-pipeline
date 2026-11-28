@@ -1,0 +1,24 @@
+# Copy to .github/workflows/review.yml. Keep the name "Review" (auto-merge looks for it).
+name: Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  id-token: write
+
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    uses: stevehetzl/agent-pipeline/.github/workflows/review.yml@v1
+    with:
+      focus: '' # repo-specific bullets, e.g. "- account scoping in backend routes"
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

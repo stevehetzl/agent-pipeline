@@ -7,7 +7,8 @@ conflicts resolved, auto-merge, CodeQL fixes and monthly dependency updates.
 
 It comes out of [InvokeDB](https://github.com/stevehetzl/invokedb), where these workflows were
 built and run first, and every repo using it is measured by
-[agent-evals](https://github.com/stevehetzl/agent-evals) (runs, cost, time to signal).
+[agent-evals](https://github.com/stevehetzl/agent-evals) (runs, cost, time to signal), live at
+**https://agent-evals-app.vercel.app**.
 
 ## Status
 

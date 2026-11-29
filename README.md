@@ -24,7 +24,7 @@ concurrency and its settings (`with:`); copy them from [`templates/callers/`](te
 | `automerge`    | Merges a PR when CI passed and the review said `review-ok`; parks held paths `needs-owner` | workflow_run of CI and Review, push, dispatch      |
 | `revise`       | Fixes or answers each finding of a `review-changes` review (at most 2 rounds)              | workflow_run of Review and CI, dispatch (`pr`)     |
 | `repair`       | Fixes a failed CI/deploy/E2E run, or opens an issue with the diagnosis                     | workflow_run of the watched workflows, dispatch    |
-| `resolve`      | Merges the default branch into conflicting agent and dependency PRs                        | workflow_run of CI on main, schedule, dispatch     |
+| `resolve`      | Merges the default branch into conflicting agent and dependency PRs, and with `owner_prs` the owner's own | workflow_run of CI on main, schedule, dispatch     |
 | `security-fix` | Fixes or dismisses CodeQL alerts in `security/codeql-*` PRs                                | schedule, dispatch                                 |
 | `deps-update`  | Two PRs a month: minor and patch updates, and each major that passes every check           | monthly schedule, dispatch                         |
 
@@ -38,7 +38,7 @@ merge).
 - the [Claude GitHub app](https://github.com/apps/claude) installed on it, and the
   `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`); optionally `PROJECTS_TOKEN`, a
   classic token with the `project` scope, to work issues in board order;
-- the labels `agent`, `agent-pr`, `agent-stuck`, `agent-found`, `agent-fix`, `review-ok`,
+- the labels `agent`, `agent-pr`, `agent-stuck`, `agent-found`, `agent-fix`, `no-resolve`, `review-ok`,
   `review-changes`, `needs-owner`, `hold`, `you`, `dependencies`, `security`, and the types
   `bug`, `enhancement`, `chore`, `documentation`;
 - "Allow auto-merge" and "Automatically delete head branches", and a ruleset on the default

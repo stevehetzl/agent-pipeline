@@ -37,5 +37,7 @@ __CHECKS__
   merges once CI passed and the review said `review-ok`. A PR touching a held path (e.g.
   `.github/`) gets `needs-owner`; `hold` keeps any PR for the owner.
 - `agent-stuck` means it needs the owner; `agent-found` issues are follow-ups an agent filed.
+- Resolve also keeps the owner's own PRs free of conflicts (`owner_prs`); `no-resolve` on a PR
+  leaves it alone.
 - Write issues for the agent with everything it needs in the body: it can't ask.
 - The agents' settings are the `with:` inputs of the callers in `.github/workflows/`.

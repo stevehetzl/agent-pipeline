@@ -10,7 +10,7 @@ InvokeDB's automation (`~/dev/invokedb/.github/workflows/`, described in its `AG
 work is tracked" and "The cloud agent"); lessons learned there are in `~/dev/invokedb/docs/HANDOFF.md`
 ("The cloud agent's queue", "GitHub Actions gotchas"). Read those before changing a workflow.
 
-The first repo to use it is agent-evals (`~/dev/agent-evals`); InvokeDB switches over last.
+The first repo to use it is agent-console (`~/dev/agent-console`, called agent-evals until 2026-11-29); InvokeDB switches over last.
 
 ## Rules
 
@@ -22,7 +22,7 @@ The first repo to use it is agent-evals (`~/dev/agent-evals`); InvokeDB switches
 - `claude-code-action` trades the job's OIDC token for the Claude app's token on Anthropic's
   server, which refuses a workflow that isn't on the default branch
   (`workflow_not_found_on_default_branch`). **It works from a reusable workflow in this repo
-  called by another repo** (checked 2026-11-28, #1: agent-evals' `pipeline-probe.yml` → `probe.yml`
+  called by another repo** (checked 2026-11-28, #1: agent-console's `pipeline-probe.yml` → `probe.yml`
   here, "App token successfully obtained"), with both files on their default branches. The caller
   needs `id-token: write` and the Claude app installed on its repo; the caller passes
   `CLAUDE_CODE_OAUTH_TOKEN` (secrets are per repo; nothing reads one back).

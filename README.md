@@ -7,7 +7,7 @@ conflicts resolved, auto-merge, CodeQL fixes and monthly dependency updates.
 
 It comes out of [InvokeDB](https://github.com/stevehetzl/invokedb), where these workflows were
 built and run first, and every repo using it is measured by
-[agent-evals](https://github.com/stevehetzl/agent-evals) (runs, cost, time to signal), live at
+[agent-console](https://github.com/stevehetzl/agent-console) (the work on every board, runs, cost, time to signal), live at
 **https://agent-evals-app.vercel.app**.
 
 ## The workflows
@@ -62,7 +62,7 @@ It makes or adopts the repo, sets auto-merge and branch deletion, creates the la
 makes a board and links it, adds the callers (from `templates/callers/`, filled with your
 settings), a starter `AGENTS.md`, `CLAUDE.md` and Dependabot config (pushed to a new repo, in a
 PR for an existing one), creates the default branch's ruleset, sets the secrets from the
-`KEY=VALUE` file without printing them, and registers the repo in agent-evals. Then it lists
+`KEY=VALUE` file without printing them, and registers the repo in agent-console. Then it lists
 the steps only a person can do: install the Claude GitHub app on the repo, turn on the board's
 auto-add, a host for a frontend. `--help` lists every option. On GitHub Free a private repo gets
 no auto-merge and no ruleset; the script says so.
@@ -73,9 +73,9 @@ the owner, how to run the script, and how to walk the owner through the manual s
 ## Status
 
 **`v1`** (2026-11-28): the nine workflows, extracted from InvokeDB (#1) and running in
-[agent-evals](https://github.com/stevehetzl/agent-evals) (#3), where an `agent` issue went
+[agent-console](https://github.com/stevehetzl/agent-console) (then agent-evals, #3), where an `agent` issue went
 through queue → implement → CI → review → auto-merge with no one touching it
-(stevehetzl/agent-evals#22, PR #23). The bootstrap (#2) set up a fresh test repo end to end.
+(stevehetzl/agent-console#22, PR #23). The bootstrap (#2) set up a fresh test repo end to end.
 Next on the [agent-pipeline board](https://github.com/users/stevehetzl/projects/3): InvokeDB
 switches over to the shared workflows (#4).
 

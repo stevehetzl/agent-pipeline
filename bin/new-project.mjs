@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Stands up a repo for the agent pipeline, or brings an existing one up to date: the repo, its
 // settings, the labels, a board, the caller workflows, starter AGENTS.md/CLAUDE.md, a ruleset on
-// the default branch, the secrets, and the repo registered in agent-evals. Then it lists the
+// the default branch, the secrets, and the repo registered in agent-console. Then it lists the
 // steps only a person can do. Idempotent: every step checks first, so a second run changes
 // nothing. `--dry-run` only reads and says what it would do.
 //
@@ -33,13 +33,13 @@ const HELP = `Usage: node bin/new-project.mjs <name> [options]
   --focus <text>           Repo-specific things the review should look for (Markdown bullets)
   --held <paths>           Paths a person must merge, space-separated (default: .github/)
   --ci <name>              The CI workflow's name (default: CI)
-  --ci-file <stem>         The CI workflow's file name without .yml, for agent-evals (default: ci)
+  --ci-file <stem>         The CI workflow's file name without .yml, for agent-console (default: ci)
   --required-check <name>  A CI job the default branch's ruleset requires (repeatable)
   --npm-projects <text>    The npm projects the monthly update agent updates (default: the root)
   --ref <tag>              The agent-pipeline tag the callers pin (default: v1)
   --secrets-file <path>    KEY=VALUE file with CLAUDE_CODE_OAUTH_TOKEN (and PROJECTS_TOKEN)
-  --evals <dir>            An agent-evals checkout to register the repo in (default:
-                           ~/dev/agent-evals if it exists; "none" to skip)
+  --evals <dir>            An agent-console checkout to register the repo in (default:
+                           ~/dev/agent-console, or an older ~/dev/agent-evals; "none" to skip)
   --dry-run                Read only: say what would be done
   --help`;
 
@@ -454,17 +454,24 @@ function ensure_secrets(o, full) {
     }
 }
 
+// agent-console was agent-evals until 2026-11-29; a checkout not yet moved still counts
+function default_console_dir() {
+    const dev = path.join(os.homedir(), 'dev');
+    return ['agent-console', 'agent-evals']
+        .map(name => path.join(dev, name))
+        .find(dir => fs.existsSync(path.join(dir, 'scripts', 'projects.mjs')));
+}
+
 function ensure_evals(o, full) {
-    step('agent-evals');
-    const dir =
-        o.evals === 'none' ? null : o.evals || path.join(os.homedir(), 'dev', 'agent-evals');
+    step('agent-console');
+    const dir = o.evals === 'none' ? null : o.evals || default_console_dir();
     if (!dir || !fs.existsSync(path.join(dir, 'scripts', 'projects.mjs'))) {
-        ok('skipped (no agent-evals checkout)');
+        ok('skipped (no agent-console checkout)');
         return;
     }
     const list = run('node', ['scripts/projects.mjs', 'list'], { cwd: dir, allow_fail: true });
     if (list === null) {
-        console.log('  ! could not read agent-evals projects (is its .env.local set?)');
+        console.log('  ! could not read agent-console projects (is its .env.local set?)');
         return;
     }
     if (list.split('\n').some(l => l.split(/\s+/)[0] === o.name)) return ok(`project ${o.name}`);
@@ -535,7 +542,7 @@ function main() {
         `Install the Claude GitHub app on ${full}: https://github.com/settings/installations → Claude → Configure → add the repo → Save.`
     );
     manual.push(
-        'If it has a frontend to host: import the repo in Vercel (or your host); see agent-evals#18 for checking deploys.'
+        'If it has a frontend to host: import the repo in Vercel (or your host); see agent-console#18 for checking deploys.'
     );
     console.log('\nSteps only a person can do:');
     manual.forEach((m, i) => console.log(`  ${i + 1}. ${m}`));

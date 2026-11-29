@@ -1,5 +1,5 @@
 # The bootstrap's unit tests (node:test, no dependencies). The reusable workflows themselves are
-# checked by running in a repo that calls them (agent-evals) before a tag moves.
+# checked by running in a repo that calls them (agent-console) before a tag moves.
 name: CI
 
 on:

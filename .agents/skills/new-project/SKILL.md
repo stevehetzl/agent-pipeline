@@ -1,6 +1,6 @@
 ---
 name: new-project
-description: Stand up a new repo (or bring an existing one up to date) for the agent pipeline: the repo, labels, board, caller workflows, AGENTS.md, ruleset, secrets and agent-evals, then walk the owner through the steps only a person can do.
+description: Stand up a new repo (or bring an existing one up to date) for the agent pipeline: the repo, labels, board, caller workflows, AGENTS.md, ruleset, secrets and agent-console, then walk the owner through the steps only a person can do.
 ---
 
 # Stand up a repo for the agent pipeline

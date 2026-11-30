@@ -29,6 +29,8 @@ jobs:
     uses: stevehetzl/agent-pipeline/.github/workflows/resolve.yml@__REF__
     with:
       pr: ${{ inputs.pr }}
+      # Also the owner's own PRs (opened by hand or a local agent session); `no-resolve` opts out
+      owner_prs: true
       __NODE__
       checks: |
 __CHECKS__

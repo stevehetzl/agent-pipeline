@@ -3,7 +3,9 @@
 # resolves the conflicts, checks the result and pushes. The push starts CI and a fresh review,
 # and auto-merge takes it from there. Runs on agent PRs (`agent-pr`), repair fix PRs
 # (`claude/fix-*`), Dependabot PRs (`dependabot/*`), the update agent's (`deps/*`) and the
-# security agent's (`security/*`) PRs, and any other PR the owner labels `agent-fix`.
+# security agent's (`security/*`) PRs, and any other PR the owner labels `agent-fix`. With
+# `owner_prs: true`, also every PR the owner opened (by hand, or a local agent session on their
+# account), without a label. A PR labelled `no-resolve` is never touched.
 #
 # One attempt per PR per default-branch commit: if the agent can't resolve it, or a PR still
 # conflicts with a commit it already tried, the PR gets `agent-stuck` and the owner is mentioned.
@@ -20,6 +22,12 @@ on:
         description: PR number (the caller's workflow_dispatch input); empty checks every open PR
         type: string
         default: ''
+      owner_prs:
+        description: >-
+          Also resolve PRs the owner opened (same repo, not draft), with no `agent-fix` label
+          needed; `no-resolve` opts one out
+        type: boolean
+        default: false
       checks:
         description: How the agent installs and checks the repo after the merge
         type: string
@@ -74,6 +82,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       OWNER: ${{ github.repository_owner }}
       INPUT_PR: ${{ inputs.pr }}
+      OWNER_PRS: ${{ inputs.owner_prs }}
       DEFAULT_BRANCH: ${{ inputs.default_branch }}
       MARKER: '<!-- resolve-conflicts'
     outputs:
@@ -92,9 +101,10 @@ jobs:
             sel='true'
           fi
           candidates=$(gh pr list -R "$R" --state open --base "$DEFAULT_BRANCH" --limit 200 \
-            --json number,headRefName,labels,isCrossRepository,isDraft \
+            --json number,headRefName,labels,isCrossRepository,isDraft,author \
             --jq "[.[] | select($sel) | select(.isCrossRepository | not) | select(.isDraft | not)
-                   | select(.labels | map(.name) | index(\"agent-stuck\") | not)] | .[]" | jq -c .)
+                   | select(.labels | map(.name) | index(\"agent-stuck\") | not)
+                   | select(.labels | map(.name) | index(\"no-resolve\") | not)] | .[]" | jq -c .)
           todo='[]'
           while read -r pr; do
             [ -n "$pr" ] || continue
@@ -106,11 +116,16 @@ jobs:
             if [ -z "$INPUT_PR" ] && ! has agent-pr && [[ "$branch" != claude/fix-* ]] &&
               [[ "$branch" != dependabot/* ]] && [[ "$branch" != deps/* ]] &&
               [[ "$branch" != security/* ]]; then
-              # Someone else's PR: only if the owner asked with the agent-fix label
-              has agent-fix || continue
-              by=$(gh api "repos/$R/issues/$number/events" --paginate \
-                --jq '.[] | select(.event == "labeled" and .label.name == "agent-fix") | .actor.login' | tail -n 1)
-              [ "$by" = "$OWNER" ] || continue
+              author=$(jq -r '.author.login // ""' <<<"$pr")
+              if [ "$OWNER_PRS" = true ] && [ "$author" = "$OWNER" ]; then
+                : # The owner's own PR, and the caller asked for those (owner_prs)
+              else
+                # Someone else's PR: only if the owner asked with the agent-fix label
+                has agent-fix || continue
+                by=$(gh api "repos/$R/issues/$number/events" --paginate \
+                  --jq '.[] | select(.event == "labeled" and .label.name == "agent-fix") | .actor.login' | tail -n 1)
+                [ "$by" = "$OWNER" ] || continue
+              fi
             fi
             # GitHub computes mergeability lazily: ask until it has an answer
             state=UNKNOWN

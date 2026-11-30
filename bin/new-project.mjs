@@ -127,6 +127,7 @@ export const LABELS = [
     ['agent-stuck', 'b60205', "The agent couldn't finish; needs the owner"],
     ['agent-found', 'c5def5', 'Filed by an agent while working something else'],
     ['agent-fix', '5319e7', 'Owner asks the agents to revise or resolve this PR'],
+    ['no-resolve', 'ededed', "Resolve leaves this PR's conflicts alone"],
     ['review-ok', '0e8a16', 'The Claude review found no real problems'],
     ['review-changes', 'd93f0b', 'The Claude review asked for changes'],
     ['needs-owner', 'fbca04', 'Waiting for the owner to merge or decide'],

@@ -8,7 +8,7 @@ Reusable GitHub Actions workflows (`.github/workflows/*.yml` with `on: workflow_
 whose issues are worked by Claude agents, and a bootstrap that sets such a repo up. The source is
 InvokeDB's automation (`~/dev/invokedb/.github/workflows/`, described in its `AGENTS.md`, "How
 work is tracked" and "The cloud agent"); lessons learned there are in the owner's notes,
-`~/dev/workspace/projects/INVOKEDB_HANDOFF.md` ("The cloud agent's queue", "GitHub Actions
+`~/dev/workspace/projects/invokedb/INVOKEDB_HANDOFF.md` ("The cloud agent's queue", "GitHub Actions
 gotchas"; private, so not visible to agents in Actions). Read those before changing a workflow.
 
 The first repo to use it is agent-console (`~/dev/agent-console`, called agent-evals until 2026-11-29); InvokeDB switches over last.

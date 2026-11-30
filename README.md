@@ -5,7 +5,7 @@ Claude agents, end to end: a queue that takes issues in board order, an agent th
 each one and opens a PR, a Claude review, revisions after it, repairs of failed CI, merge
 conflicts resolved, auto-merge, CodeQL fixes and monthly dependency updates.
 
-It comes out of [InvokeDB](https://github.com/stevehetzl/invokedb), where these workflows were
+It comes out of [InvokeDB](https://github.com/stevehetzl/invoke-db), where these workflows were
 built and run first, and every repo using it is measured by
 [agent-console](https://github.com/stevehetzl/agent-console) (the work on every board, runs, cost, time to signal), live at
 **https://agent-evals-app.vercel.app**.

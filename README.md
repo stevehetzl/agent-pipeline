@@ -27,6 +27,17 @@ concurrency and its settings (`with:`); copy them from [`templates/callers/`](te
 | `resolve`      | Merges the default branch into conflicting agent and dependency PRs, and with `owner_prs` the owner's own | workflow_run of CI on main, schedule, dispatch     |
 | `security-fix` | Fixes or dismisses CodeQL alerts in `security/codeql-*` PRs                                | schedule, dispatch                                 |
 | `deps-update`  | Two PRs a month: minor and patch updates, and each major that passes every check           | monthly schedule, dispatch                         |
+| `triage`       | Optional. Decides machine-filed issues (e.g. `error-report`): close, queue for the agent, or leave for the owner | issue opened/labelled, daily schedule, dispatch |
+
+**Triage** is for issues no person wrote, such as error reports filed by a production app. Claude
+reads each open issue with the caller's `label` that isn't `triaged` yet (at most `max_per_run`)
+and decides one thing: close it as not planned (already fixed, not our code, a one-off, a
+duplicate), queue it (rewritten as a task with "Done when", labelled `agent`, moved to Todo), or
+leave it for the owner (`you`). The issue text is untrusted: Claude only writes a decision file
+per issue, and a shell step makes the changes from a fixed set. A `security` issue is never
+queued. The queue accepts an `agent` label added by the workflow only on a `triaged` issue. Its
+caller is in [`templates/optional/`](templates/optional); the bootstrap adds it with
+`--triage-label <label>`.
 
 Each workflow's inputs are documented at the top of its file. The repo-specific ones are mostly
 plain words for the agent: `checks` (how to install and check the repo), `never` (what it must
@@ -39,8 +50,8 @@ merge).
   `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`); optionally `PROJECTS_TOKEN`, a
   classic token with the `project` scope, to work issues in board order;
 - the labels `agent`, `agent-pr`, `agent-stuck`, `agent-found`, `agent-fix`, `no-resolve`, `review-ok`,
-  `review-changes`, `needs-owner`, `hold`, `you`, `dependencies`, `security`, and the types
-  `bug`, `enhancement`, `chore`, `documentation`;
+  `review-changes`, `needs-owner`, `hold`, `you`, `dependencies`, `security`, `triaged`, and
+  the types `bug`, `enhancement`, `chore`, `documentation`;
 - "Allow auto-merge" and "Automatically delete head branches", and a ruleset on the default
   branch that requires a PR with CI passing;
 - an `AGENTS.md` with the repo's rules and conventions: every agent reads it first.

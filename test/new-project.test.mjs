@@ -91,3 +91,29 @@ test('the labels cover what the workflows use', () => {
     }
     for (const [, color] of LABELS) assert.match(color, /^[0-9a-f]{6}$/);
 });
+
+test('the optional triage caller fills its label and board', () => {
+    const t = fs.readFileSync(path.join(ROOT, 'templates', 'optional', 'triage.yml'), 'utf8');
+    const out = fill_template(t, { ...SETTINGS, triage_label: 'error-report' });
+    assert.doesNotMatch(out, /__[A-Z_]+__/);
+    assert.match(out, /triage\.yml@v1/);
+    assert.match(out, /label: error-report/);
+    assert.match(out, /project_number: 7/);
+});
+
+test('the triage workflow and the queue agree on the triaged label', () => {
+    const names = LABELS.map(l => l[0]);
+    assert.ok(names.includes('triaged'));
+    const triage = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'triage.yml'), 'utf8');
+    const queue = fs.readFileSync(
+        path.join(ROOT, '.github', 'workflows', 'agent-queue.yml'),
+        'utf8'
+    );
+    assert.match(triage, /--add-label triaged/);
+    assert.match(queue, /\*,triaged,\*/);
+    // agent is added last, after triaged, so the queue never sees agent alone
+    assert.ok(
+        triage.lastIndexOf('--add-label agent') >
+            triage.indexOf('--add-label triaged --add-label "$type"')
+    );
+});

@@ -10,6 +10,10 @@
 # holds, since that usually means something systemic is failing. Closing an agent PR without
 # merging marks its issue `agent-stuck`, so the agent doesn't simply redo it.
 #
+# Besides the owner's label, two `agent` labels added by github-actions[bot] count: implement's
+# agent-found bugs (opened by the Claude app), and issues the triage workflow queued (labelled
+# `triaged`). Neither may carry `security`.
+#
 # The caller holds the triggers (issues labeled, pull_request closed/labeled, workflow_dispatch,
 # a schedule) and a `concurrency: agent-queue` group; see templates/callers/agent-queue.yml. The
 # github context here is the caller's, so the event checks below work unchanged.
@@ -171,12 +175,14 @@ jobs:
               --jq '.[] | select(.event == "labeled" and .label.name == "agent") | .actor.login' | tail -n 1)
             if [ "$by" != "$OWNER" ]; then
               # The implement workflow labels agent-found bugs itself: accept that only for an
-              # issue the Claude app opened with agent-found + bug and no security label
+              # issue the Claude app opened with agent-found + bug and no security label. The
+              # triage workflow (triage.yml) queues issues it rewrote: accept that only for an
+              # issue labelled triaged and not security (authors are already limited above).
               meta=$(gh issue view "$n" -R "$R" --json author,labels \
                 --jq '"\(.author.login) ,\([.labels[].name] | join(",")),"')
-              if ! { [ "$by" = "github-actions[bot]" ] && [[ $meta == "app/claude "* ]] &&
-                     [[ $meta == *,agent-found,* ]] && [[ $meta == *,bug,* ]] &&
-                     [[ $meta != *,security,* ]]; }; then
+              if ! { [ "$by" = "github-actions[bot]" ] && [[ $meta != *,security,* ]] &&
+                     { { [[ $meta == "app/claude "* ]] && [[ $meta == *,agent-found,* ]] &&
+                         [[ $meta == *,bug,* ]]; } || [[ $meta == *,triaged,* ]]; }; }; then
                 echo "#$n: agent label not added by $OWNER, skipped"; continue
               fi
             fi

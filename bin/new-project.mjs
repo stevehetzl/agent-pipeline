@@ -40,6 +40,7 @@ const HELP = `Usage: node bin/new-project.mjs <name> [options]
   --secrets-file <path>    KEY=VALUE file with CLAUDE_CODE_OAUTH_TOKEN (and PROJECTS_TOKEN)
   --evals <dir>            An agent-console checkout to register the repo in (default:
                            ~/dev/agent-console, or an older ~/dev/agent-evals; "none" to skip)
+  --triage-label <label>   Add the triage workflow for issues with this label (e.g. error-report)
   --dry-run                Read only: say what would be done
   --help`;
 
@@ -73,6 +74,7 @@ function parse_args(argv) {
         else if (a === '--ref') o.ref = val();
         else if (a === '--secrets-file') o.secrets_file = val();
         else if (a === '--evals') o.evals = val();
+        else if (a === '--triage-label') o.triage_label = val();
         else if (a.startsWith('--')) fail(`Unknown option ${a}`);
         else rest.push(a);
     }
@@ -138,7 +140,8 @@ export const LABELS = [
     ['bug', 'd73a4a', "Something isn't working"],
     ['enhancement', 'a2eeef', 'New feature or request'],
     ['chore', 'cccccc', 'Maintenance'],
-    ['documentation', '0075ca', 'Improvements or additions to documentation']
+    ['documentation', '0075ca', 'Improvements or additions to documentation'],
+    ['triaged', 'bfdadc', 'The triage workflow has decided this issue']
 ];
 
 /** Fills a caller template's placeholders. Pure, for tests. */
@@ -157,7 +160,8 @@ export function fill_template(text, s) {
         .replaceAll('__BOARD__', String(s.board || 0))
         .replaceAll('__CI__', s.ci)
         .replaceAll('__REF__', s.ref)
-        .replaceAll('__NPM_PROJECTS__', s.npm_projects.replaceAll("'", "''"));
+        .replaceAll('__NPM_PROJECTS__', s.npm_projects.replaceAll("'", "''"))
+        .replaceAll('__TRIAGE_LABEL__', s.triage_label || '');
 }
 
 /** KEY=VALUE lines (# comments, optional quotes) → an object. Pure, for tests. */
@@ -230,7 +234,7 @@ function ensure_settings(full) {
     }
 }
 
-function ensure_labels(full) {
+function ensure_labels(full, o) {
     step('Labels');
     const have = new Set(
         (
@@ -239,8 +243,15 @@ function ensure_labels(full) {
             }) || []
         ).map(l => l.name)
     );
-    const missing = LABELS.filter(([n]) => !have.has(n));
-    if (!missing.length) return ok(`all ${LABELS.length}`);
+    const wanted = [...LABELS];
+    if (o.triage_label && !wanted.some(([n]) => n === o.triage_label))
+        wanted.push([
+            o.triage_label,
+            'e99695',
+            'Filed automatically; the triage workflow decides it'
+        ]);
+    const missing = wanted.filter(([n]) => !have.has(n));
+    if (!missing.length) return ok(`all ${wanted.length}`);
     for (const [n, c, d] of missing) {
         did(`label ${n}`);
         if (!dry)
@@ -303,6 +314,13 @@ function ensure_files(o, owner, full, default_branch) {
     for (const f of fs.readdirSync(tdir)) {
         files[`.github/workflows/${f}`] = fill_template(
             fs.readFileSync(path.join(tdir, f), 'utf8'),
+            o
+        );
+    }
+    // Optional callers: triage only with --triage-label
+    if (o.triage_label) {
+        files['.github/workflows/triage.yml'] = fill_template(
+            fs.readFileSync(path.join(ROOT, 'templates', 'optional', 'triage.yml'), 'utf8'),
             o
         );
     }
@@ -531,7 +549,7 @@ function main() {
         console.log('\n(The rest needs the repo; a real run makes it first.)');
     } else {
         ensure_settings(full);
-        ensure_labels(full);
+        ensure_labels(full, o);
         ensure_board(o, owner, full);
         ensure_files(o, owner, full, default_branch);
         ensure_ruleset(o, full);

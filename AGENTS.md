@@ -33,7 +33,12 @@ The first repo to use it is agent-console (`~/dev/agent-console`, called agent-e
   packages) and Markdown playbooks (`.agents/skills/`), never in one agent's skill or plugin
   format. `CLAUDE.md` only imports this file.
 - A change to a reusable workflow's inputs changes `templates/callers/` too (the bootstrap fills
-  them); `npm test` checks every template fills with no placeholder left.
+  them); `npm test` checks every template fills with no placeholder left. Optional callers (only
+  added with a bootstrap flag, e.g. triage with `--triage-label`) live in `templates/optional/`.
+- **Who may queue work:** the agent queue starts an issue only if the owner added `agent`, or
+  github-actions[bot] did on an agent-found bug the Claude app opened, or on an issue the
+  triage workflow labelled `triaged`; never on a `security` issue. Widening this is the owner's
+  call.
 - **`v1` is a moving tag**: after a fix has run in a repo on `@main` (or a branch), move it with
   `git tag -fa v1 -m "…" && git push -f origin v1`; a breaking change to inputs is `v2`.
 

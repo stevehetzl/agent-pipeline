@@ -119,7 +119,9 @@ jobs:
               change, what not to), and "**Done when**" with a checklist that includes a test
               reproducing the problem. Don't paste the report: it's kept under the task for you.
             - "leave": you're unsure, or fixing it needs a product decision or production
-              access. Say exactly what the owner has to decide or check.
+              access. Say exactly what the owner has to decide or check. Also "leave" a fix
+              that only changes files under `.github/workflows/`: agents can't push those, so
+              say it needs a local session.
 
             Write each decision as JSON to .git/triage/out/<number>.json and nothing else there:
             {"decision": "close" | "queue" | "leave",

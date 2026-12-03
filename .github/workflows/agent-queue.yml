@@ -149,12 +149,15 @@ jobs:
             --json number --jq '[.[].number]')
           since=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
           recent='[]'
+          # A page of events (each with its whole issue) is too big for a command-line argument
+          # (`Argument list too long` on Linux), so gh trims it and jq reads it from stdin
           for page in 1 2 3; do
-            got=$(gh api "repos/$R/issues/events?per_page=100&page=$page" 2>/dev/null) || break
-            recent=$(jq -c --argjson got "$got" --arg since "$since" '. + [$got[] |
-              select(.event == "labeled" and .label.name == "agent" and .created_at >= $since and
-                     (.issue.pull_request | not)) | .issue.number]' <<<"$recent")
-            [ "$(jq length <<<"$got")" -eq 100 ] || break
+            got=$(gh api "repos/$R/issues/events?per_page=100&page=$page" --jq '{count: length,
+              labelled: [.[] | select(.event == "labeled" and .label.name == "agent" and
+                (.issue.pull_request == null)) | {n: .issue.number, at: .created_at}]}' 2>/dev/null) || break
+            recent=$(jq -c --argjson prev "$recent" --arg since "$since" \
+              '$prev + [.labelled[] | select(.at >= $since) | .n]' <<<"$got")
+            [ "$(jq .count <<<"$got")" -eq 100 ] || break
           done
           candidates=$(jq -c --argjson recent "$recent" '. + $recent | unique' <<<"$listed")
           missed=$(jq -r --argjson listed "$listed" '. - $listed | map("#\(.)") | join(" ")' <<<"$candidates")

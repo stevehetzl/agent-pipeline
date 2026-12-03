@@ -39,6 +39,13 @@ The first repo to use it is agent-console (`~/dev/agent-console`, called agent-e
   github-actions[bot] did on an agent-found bug the Claude app opened, or on an issue the
   triage workflow labelled `triaged`; never on a `security` issue. Widening this is the owner's
   call.
+- **The queue doesn't trust GitHub's filtered issue list** (#20: it can be stale for 20+
+  minutes): it adds issues labelled `agent` in the last 7 days from the repo's issue events and
+  reads every candidate directly before starting it. Keep both when changing it.
+- **`Blocked by #N`** (#21): a line in an issue's body (`owner/repo#N` for another repo) makes
+  the queue skip it while N is open; an issue closing wakes the queue (the caller's
+  `issues: closed` trigger). Implement adds the line when the agent stops on an unmerged
+  dependency (it writes the refs to `.git/blocked-by`), instead of `agent-stuck`.
 - **`v1` is a moving tag**: after a fix has run in a repo on `@main` (or a branch), move it with
   `git tag -fa v1 -m "…" && git push -f origin v1`; a breaking change to inputs is `v2`.
 

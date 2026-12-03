@@ -157,7 +157,10 @@ jobs:
                and a "**Done when**" checklist, and the labels `agent-found` and one type (`bug`,
                `enhancement`, `chore`, `documentation`, `security`), plus the repo's `area:*`
                labels if it has them. Never add `agent`, `you` or `hold`: the owner decides
-               what gets worked. List each issue (or the open one that covers it) under
+               what gets worked. If the follow-up only changes files under `.github/workflows/`
+               (which agents can't push), start its body with the line
+               `Needs a local session: it only changes .github/workflows/.` so it isn't queued
+               for an agent. List each issue (or the open one that covers it) under
                "Follow-ups" in the PR description.
             3. Check what you changed:
                ${{ inputs.checks }}
@@ -174,6 +177,12 @@ jobs:
 
             If the issue needs a decision from the owner, or you can't finish it safely, open no
             PR: explain what's needed with `gh issue comment ${{ inputs.issue }}` and stop.
+
+            If it can't be done only because another issue's work isn't on
+            `${{ inputs.default_branch }}` yet (its PR is open or unmerged), open no PR: write
+            that issue as `#N` (or `owner/repo#N` in another repo), one per line, to
+            .git/blocked-by, explain with `gh issue comment ${{ inputs.issue }}`, and stop. The
+            issue then waits for it instead of going to the owner as stuck.
 
             Never push to ${{ inputs.default_branch }}, never touch a secret or a secret file,
             never deploy. ${{ inputs.never }}
@@ -216,8 +225,13 @@ jobs:
             done
             # Agent-found bugs go straight to the queue; features, security and decisions wait for
             # the owner's `agent` label. The queue accepts this label from the workflow.
+            # ...except one that only changes .github/workflows/, which agents can't push
             if grep -qx bug <<<"$labels" && ! grep -qx security <<<"$labels"; then
-              gh issue edit "$n" -R "$R" --add-label agent
+              if gh issue view "$n" -R "$R" --json body --jq .body | grep -q '^Needs a local session'; then
+                echo "#$n only changes .github/workflows/: not queued"
+              else
+                gh issue edit "$n" -R "$R" --add-label agent
+              fi
             fi
             if [ -n "$PROJECTS_TOKEN" ] && [ "$PROJECT_NUMBER" != 0 ]; then
               # A direct GraphQL add: `gh project item-add --owner` fails with "unknown owner type"
@@ -257,7 +271,27 @@ jobs:
             gh pr edit "$pr" -R "$GITHUB_REPOSITORY" --add-label agent-pr # in case the agent left it off
             echo "PR #$pr on $branch"
           else
-            gh issue edit "$ISSUE" -R "$GITHUB_REPOSITORY" --add-label agent-stuck
-            gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body "@$OWNER the agent stopped without opening a PR ($RUN_URL; any explanation is in the comments above). This issue is now \`agent-stuck\`, and the queue skips it until you remove that label."
+            # Stopped only for an unmerged dependency: add "Blocked by" to the issue and let the
+            # queue start it once those are closed, rather than asking the owner. Only refs to
+            # other issues that are open count; anything else is stuck as before.
+            open=()
+            if [ -f .git/blocked-by ]; then
+              for ref in $(grep -oE '^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+$' .git/blocked-by | sort -u | head -5); do
+                repo=${ref%#*}; num=${ref#*#}; [ -n "$repo" ] || repo=$GITHUB_REPOSITORY
+                [ "$repo/$num" = "$GITHUB_REPOSITORY/$ISSUE" ] && continue
+                state=$(gh issue view "$num" -R "$repo" --json state --jq .state 2>/dev/null || true)
+                [ "$state" = OPEN ] && open+=("$ref")
+              done
+            fi
+            if [ "${#open[@]}" -gt 0 ]; then
+              list=$(printf '%s, ' "${open[@]}"); list=${list%, }
+              { gh issue view "$ISSUE" -R "$GITHUB_REPOSITORY" --json body --jq .body
+                printf '\n\nBlocked by %s\n' "$list"; } > .git/issue-body.md
+              gh issue edit "$ISSUE" -R "$GITHUB_REPOSITORY" --body-file .git/issue-body.md
+              gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body "The agent stopped because this depends on $list, which isn't done yet ($RUN_URL). The issue now says \`Blocked by $list\`; the queue starts it again once that's closed. Take the line out of the issue to have it started sooner."
+            else
+              gh issue edit "$ISSUE" -R "$GITHUB_REPOSITORY" --add-label agent-stuck
+              gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body "@$OWNER the agent stopped without opening a PR ($RUN_URL; any explanation is in the comments above). This issue is now \`agent-stuck\`, and the queue skips it until you remove that label."
+            fi
           fi
           gh workflow run "$QUEUE" -R "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH"

@@ -10,6 +10,11 @@
 # holds, since that usually means something systemic is failing. Closing an agent PR without
 # merging marks its issue `agent-stuck`, so the agent doesn't simply redo it.
 #
+# An issue waits, without being marked stuck, while an issue named in a line of its body like
+# `Blocked by #5` (or `Blocked by owner/repo#5, #7`) is open; an issue closing wakes the queue.
+# GitHub's filtered issue list can be stale, so each candidate is read directly before it starts
+# and issues labelled in the last 7 days are added from the issue events.
+#
 # Besides the owner's label, two `agent` labels added by github-actions[bot] count: implement's
 # agent-found bugs (opened by the Claude app), and issues the triage workflow queued (labelled
 # `triaged`). Neither may carry `security`.
@@ -50,6 +55,7 @@ jobs:
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'issues' && github.event.label.name == 'agent' &&
        github.event.sender.login == github.repository_owner) ||
+      (github.event_name == 'issues' && github.event.action == 'closed') ||
       (github.event_name == 'pull_request' &&
        contains(github.event.pull_request.labels.*.name, 'agent-pr'))
     runs-on: ubuntu-latest
@@ -135,15 +141,24 @@ jobs:
             fi
           fi
 
-          # Candidates: open, labelled agent, not stuck or the owner's own task, opened by the
-          # owner or by the Claude app (follow-ups the agent filed, issues a repair run opened).
-          # Either way the owner must have added the agent label (checked below), so the agent
-          # can't queue its own work.
-          candidates=$(gh issue list -R "$R" --label agent --state open --limit 200 \
-            --json number,author,labels --jq '[.[] |
-              select(.author.login == env.OWNER or .author.login == "app/claude") |
-              select(.labels | map(.name) | (index("agent-stuck") or index("you")) | not) |
-              .number] | sort')
+          # Candidates: the open issues labelled agent. GitHub's filtered issue list can be stale
+          # for 20+ minutes (#20: it kept returning a closed issue and missed newly labelled
+          # ones), so add the issues labelled agent in the last 7 days from the repo's issue
+          # events, and check each candidate directly before starting it (below).
+          listed=$(gh issue list -R "$R" --label agent --state open --limit 200 \
+            --json number --jq '[.[].number]')
+          since=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          recent='[]'
+          for page in 1 2 3; do
+            got=$(gh api "repos/$R/issues/events?per_page=100&page=$page" 2>/dev/null) || break
+            recent=$(jq -c --argjson got "$got" --arg since "$since" '. + [$got[] |
+              select(.event == "labeled" and .label.name == "agent" and .created_at >= $since and
+                     (.issue.pull_request | not)) | .issue.number]' <<<"$recent")
+            [ "$(jq length <<<"$got")" -eq 100 ] || break
+          done
+          candidates=$(jq -c --argjson recent "$recent" '. + $recent | unique' <<<"$listed")
+          missed=$(jq -r --argjson listed "$listed" '. - $listed | map("#\(.)") | join(" ")' <<<"$candidates")
+          [ -z "$missed" ] || echo "Recently labelled, not in the issue list: $missed"
           [ "$(jq length <<<"$candidates")" -gt 0 ] || { echo "The queue is empty"; exit 0; }
 
           # Board order when a token can read the Project; otherwise issue number. A direct
@@ -166,10 +181,51 @@ jobs:
             fi
           fi
 
-          # Skip issues that already have an open PR (a parked one, waiting for the owner)
+          # The blockers named in an issue's "Blocked by #N" lines (or owner/repo#N) that are still
+          # open; one that can't be read counts as open. Prints nothing when the issue can start.
+          blockers() {
+            local refs ref repo num state open=()
+            refs=$(grep -iE '^[[:space:]>*_-]*blocked by\b' <<<"$1" |
+              grep -oE '([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' | sort -u || true)
+            for ref in $refs; do
+              repo=${ref%#*}; num=${ref#*#}; [ -n "$repo" ] || repo=$R
+              state=$(gh issue view "$num" -R "$repo" --json state --jq .state 2>/dev/null) ||
+                { echo "::warning::Couldn't read $ref (a blocker); treating it as open" >&2; state=OPEN; }
+              [ "$state" = OPEN ] && open+=("$ref")
+            done
+            echo "${open[*]:-}"
+          }
+
+          # Check each candidate directly (the list may be stale), then skip issues that already
+          # have an open PR (a parked one, waiting for the owner) or that wait on another issue.
+          # A candidate must be open, still labelled agent, not stuck or the owner's own task, and
+          # opened by the owner or by the Claude app (follow-ups the agent filed, issues a repair
+          # run opened). Either way the owner must have added the agent label (checked below), so
+          # the agent can't queue its own work.
           branches=$(gh pr list -R "$R" --state open --limit 200 --json headRefName --jq '.[].headRefName')
+          stale=0; waiting=0
           for n in $order; do
+            info=$(gh issue view "$n" -R "$R" --json state,author,labels,body 2>/dev/null) ||
+              { echo "#$n: couldn't read it, skipped"; continue; }
+            # Closed or unlabelled since: if the list still had it, the list is stale
+            if ! jq -e '.state == "OPEN" and (.labels | map(.name) | index("agent") != null)' \
+                 <<<"$info" >/dev/null; then
+              if jq -e --argjson n "$n" 'index($n) != null' <<<"$listed" >/dev/null; then
+                echo "#$n: the issue list has it, but it's closed or no longer labelled agent"
+                stale=$((stale + 1))
+              fi
+              continue
+            fi
+            if ! jq -e --arg owner "$OWNER" '(.author.login == $owner or .author.login == "app/claude") and
+                 (.labels | map(.name) | (index("agent-stuck") or index("you")) | not)' \
+                 <<<"$info" >/dev/null; then
+              continue
+            fi
             if grep -q "^$n-" <<<"$branches"; then continue; fi
+            open=$(blockers "$(jq -r '.body // ""' <<<"$info")")
+            if [ -n "$open" ]; then
+              echo "#$n: blocked by $open, waiting"; waiting=$((waiting + 1)); continue
+            fi
             # Only if the owner added the label (anyone who can label could otherwise queue work)
             by=$(gh api "repos/$R/issues/$n/events" --paginate \
               --jq '.[] | select(.event == "labeled" and .label.name == "agent") | .actor.login' | tail -n 1)
@@ -178,8 +234,7 @@ jobs:
               # issue the Claude app opened with agent-found + bug and no security label. The
               # triage workflow (triage.yml) queues issues it rewrote: accept that only for an
               # issue labelled triaged and not security (authors are already limited above).
-              meta=$(gh issue view "$n" -R "$R" --json author,labels \
-                --jq '"\(.author.login) ,\([.labels[].name] | join(",")),"')
+              meta=$(jq -r '"\(.author.login) ,\([.labels[].name] | join(",")),"' <<<"$info")
               if ! { [ "$by" = "github-actions[bot]" ] && [[ $meta != *,security,* ]] &&
                      { { [[ $meta == "app/claude "* ]] && [[ $meta == *,agent-found,* ]] &&
                          [[ $meta == *,bug,* ]]; } || [[ $meta == *,triaged,* ]]; }; }; then
@@ -191,4 +246,7 @@ jobs:
             sleep 20 # so a queue run right after this one sees the implement run
             exit 0
           done
-          echo "Every queued issue already has an open PR"
+          if [ "$stale" -gt 0 ]; then
+            echo "::warning::The issue list looks stale: it returned $stale issue(s) that are closed or no longer labelled agent"
+          fi
+          echo "Nothing to start: $waiting blocked; the rest are parked (agent-stuck, you), have an open PR, or weren't labelled by $OWNER"

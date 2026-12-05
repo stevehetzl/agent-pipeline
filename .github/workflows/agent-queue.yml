@@ -19,8 +19,11 @@
 # agent-found bugs (opened by the Claude app), and issues the triage workflow queued (labelled
 # `triaged`). Neither may carry `security`.
 #
-# The caller holds the triggers (issues labeled, pull_request closed/labeled, workflow_dispatch,
-# a schedule) and a `concurrency: agent-queue` group; see templates/callers/agent-queue.yml. The
+# The owner removing `agent-stuck` or `you` from an issue (a retry) wakes the queue too (#24):
+# the schedule is only a safety net, and GitHub can delay it by hours.
+#
+# The caller holds the triggers (issues labeled/unlabeled/closed, pull_request closed/labeled,
+# workflow_dispatch, a schedule) and a `concurrency: agent-queue` group; see templates/callers/agent-queue.yml. The
 # github context here is the caller's, so the event checks below work unchanged.
 name: Agent queue
 
@@ -53,7 +56,11 @@ jobs:
   next:
     if: >-
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'issues' && github.event.label.name == 'agent' &&
+      (github.event_name == 'issues' && github.event.action == 'labeled' &&
+       github.event.label.name == 'agent' &&
+       github.event.sender.login == github.repository_owner) ||
+      (github.event_name == 'issues' && github.event.action == 'unlabeled' &&
+       (github.event.label.name == 'agent-stuck' || github.event.label.name == 'you') &&
        github.event.sender.login == github.repository_owner) ||
       (github.event_name == 'issues' && github.event.action == 'closed') ||
       (github.event_name == 'pull_request' &&

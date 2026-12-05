@@ -18,7 +18,7 @@ concurrency and its settings (`with:`); copy them from [`templates/callers/`](te
 
 | Workflow       | What it does                                                                               | Caller runs on                                     |
 | -------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------- |
-| `agent-queue`  | Starts `implement` on the next `agent` issue, in board order, one at a time; waits on `Blocked by #N` | issue labelled or closed, agent PR closed/labelled, schedule |
+| `agent-queue`  | Starts `implement` on the next `agent` issue, in board order, one at a time; waits on `Blocked by #N` | issue labelled or closed, `agent-stuck`/`you` removed, agent PR closed/labelled, schedule |
 | `implement`    | The agent works one issue: branch, change, checks, PR labelled `agent-pr`                  | dispatch (`issue`), from the queue                 |
 | `review`       | Claude reviews each PR (inline comments, the issue's "Done when"), labels the verdict      | pull_request                                       |
 | `automerge`    | Merges a PR when CI passed and the review said `review-ok`; parks held paths `needs-owner` | workflow_run of CI and Review, push, dispatch      |

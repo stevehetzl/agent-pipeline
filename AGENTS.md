@@ -6,7 +6,7 @@ Instructions for coding agents in this repo. `README.md` says what it is.
 
 Reusable GitHub Actions workflows (`.github/workflows/*.yml` with `on: workflow_call`) for repos
 whose issues are worked by Claude agents, and a bootstrap that sets such a repo up. The source is
-InvokeDB's automation (`~/dev/invokedb/.github/workflows/`, described in its `AGENTS.md`, "How
+InvokeDB's automation (`~/dev/invoke-db/.github/workflows/`, described in its `AGENTS.md`, "How
 work is tracked" and "The cloud agent"); lessons learned there are in the owner's notes,
 `~/dev/workspace/projects/invokedb/INVOKEDB_HANDOFF.md` ("The cloud agent's queue", "GitHub Actions
 gotchas"; private, so not visible to agents in Actions). Read those before changing a workflow.

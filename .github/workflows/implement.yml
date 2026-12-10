@@ -294,4 +294,7 @@ jobs:
               gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body "@$OWNER the agent stopped without opening a PR ($RUN_URL; any explanation is in the comments above). This issue is now \`agent-stuck\`, and the queue skips it until you remove that label."
             fi
           fi
-          gh workflow run "$QUEUE" -R "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH"
+          # A warning, not a failure: the PR is open either way, and a repo may keep its queue
+          # disabled (agent-console's replay sandbox, #29)
+          gh workflow run "$QUEUE" -R "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" ||
+            echo "::warning::Couldn't start $QUEUE"

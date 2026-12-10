@@ -134,7 +134,7 @@ jobs:
           has_label() { jq -e --arg l "$1" '.labels | map(.name) | index($l)' <<<"$pr" >/dev/null; }
           # An agent PR merged or parked frees the agent's queue (our actions fire no events)
           next_in_queue() {
-            if has_label agent-pr; then gh workflow run "$QUEUE" -R "$R" --ref "$DEFAULT_BRANCH"; fi
+            if has_label agent-pr; then gh workflow run "$QUEUE" -R "$R" --ref "$DEFAULT_BRANCH" || echo "::warning::Couldn't start $QUEUE"; fi
           }
 
           if [ "$(jq -r .isDraft <<<"$pr")" = true ]; then echo "PR #$number is a draft"; exit 0; fi

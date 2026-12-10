@@ -57,6 +57,10 @@ merge).
 - an `AGENTS.md` with the repo's rules and conventions: every agent reads it first.
 
 Callers pin a tag (`@v1`), so a change here reaches a repo only when it moves to the new tag.
+Before `v1` moves over a change to what the agents do, the candidate is replayed against past
+issues and compared with the `v1` baseline
+([agent-console's replay suite](https://github.com/stevehetzl/agent-console#replaying-cases));
+`v1` doesn't move on a regression. `AGENTS.md` ("The replay gate") has the steps.
 
 ## Standing up a repo
 

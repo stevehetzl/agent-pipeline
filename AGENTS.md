@@ -48,6 +48,20 @@ The first repo to use it is agent-console (`~/dev/agent-console`, called agent-e
   dependency (it writes the refs to `.git/blocked-by`), instead of `agent-stuck`.
 - **`v1` is a moving tag**: after a fix has run in a repo on `@main` (or a branch), move it with
   `git tag -fa v1 -m "…" && git push -f origin v1`; a breaking change to inputs is `v2`.
+- **The replay gate** (#14, owner's call 2026-11-29): before moving `v1` over a change to what
+  the agents do (a reusable workflow's steps or prompts, a model, or after a big Claude Code
+  release), replay agent-console's dataset with the candidate ref and compare it with the
+  latest `v1` baseline. In `~/dev/agent-console`, run
+  `npm run replay -- --dataset replay-v1 --label <candidate> --ref <branch or sha>`
+  (`--dry-run` first), then open `/evals/replay` on the console. **Don't move `v1` if a case
+  got worse** (a judge that passed now fails, or checks that passed now fail) unless the owner
+  accepts it. After the move, replay again under `--ref v1` with the label `v1-<date>`: that's
+  the next baseline. Changes that don't change behaviour (docs, comments, `bin/`, `templates/`)
+  move `v1` without a replay. Replays run by hand only, never on a schedule (about 20 agent
+  runs each, on the Claude subscription), and only the owner's `gh` can run them (the runner
+  pushes workflow files to the private `pipeline-sandbox`, which needs the `workflow` scope).
+  The runner rewrites the sandbox's `@v1` callers to `--ref` (and `model:` with `--model`) on
+  each replay branch, so the callers need no `ref` or `model` input.
 
 ## Skills
 

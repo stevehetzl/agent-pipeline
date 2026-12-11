@@ -51,16 +51,21 @@ The first repo to use it is agent-console (`~/dev/agent-console`, called agent-e
 - **The replay gate** (#14, owner's call 2026-11-29): before moving `v1` over a change to what
   the agents do (a reusable workflow's steps or prompts, a model, or after a big Claude Code
   release), replay agent-console's dataset with the candidate ref and compare it with the
-  latest `v1` baseline. In `~/dev/agent-console`, run
-  `npm run replay -- --dataset replay-v1 --label <candidate> --ref <branch or sha>`
-  (`--dry-run` first), then open `/evals/replay` on the console. **Don't move `v1` if a case
-  got worse** (a judge that passed now fails, or checks that passed now fail) unless the owner
-  accepts it. After the move, replay again under `--ref v1` with the label `v1-<date>`: that's
-  the next baseline. Changes that don't change behaviour (docs, comments, `bin/`, `templates/`)
-  move `v1` without a replay. Replays run by hand only, never on a schedule (about 20 agent
-  runs each, on the Claude subscription), and only the owner's `gh` can run them (the runner
-  pushes workflow files to the private `pipeline-sandbox`, which needs the `workflow` scope).
-  The runner rewrites the sandbox's `@v1` callers to `--ref` (and `model:` with `--model`) on
+  latest `v1` baseline with agent-console's **Replay** workflow (agent-console#202; about an
+  hour for 8 cases):
+  `gh workflow run replay.yml -R stevehetzl/agent-console -f label=<candidate> -f ref=<branch or sha> -f pr=<this repo's PR number>`.
+  It replays, collects and judges, compares with the newest `v1-…` baseline, and posts a
+  Claude verdict ("Safe to move `v1`" or what regressed) on the PR; the full comparison is in
+  the run's summary and on `/evals/replay`. **Don't move `v1` if a case got worse** (a judge
+  that passed now fails, or checks that passed now fail) unless the owner accepts it. After
+  the move, start the workflow again with `-f label=v1-<date> -f ref=v1`: that's the next
+  baseline. Changes that don't change behaviour (docs, comments, `bin/`, `templates/`) move
+  `v1` without a replay. Replays are started by hand only, never on a schedule (about 20 agent
+  runs each, on the Claude subscription), and one at a time. The workflow uses agent-console's
+  `SANDBOX_TOKEN` secret (it pushes workflow files to the private `pipeline-sandbox`); the
+  fallback is `npm run replay -- --dataset replay-v1 --label <candidate> --ref <ref>` in
+  `~/dev/agent-console`, with the owner's `gh` (it needs the `workflow` scope). First move
+  through the gate: 2026-12-11 (`main-2026-12-11` against `v1-2026-12-10`). The runner rewrites the sandbox's `@v1` callers to `--ref` (and `model:` with `--model`) on
   each replay branch, so the callers need no `ref` or `model` input.
 
 ## Skills

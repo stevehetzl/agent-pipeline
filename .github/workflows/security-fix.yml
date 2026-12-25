@@ -2,8 +2,10 @@
 # `security/codeql-<n>` branch and opens a PR labelled `security` ("Fixes code scanning alert
 # #N"); CI, the review, revise, resolve and auto-merge take it from there, and the alert closes
 # when the fix reaches the default branch. A false positive is dismissed: the agent writes it to
-# .git/dismiss.tsv and a later step dismisses it with the workflow token, listed in the run
-# summary. One needing a decision gets an `agent-found` + `security` issue instead.
+# .agent-out/dismiss.tsv and a later step dismisses it with the workflow token, listed in the run
+# summary. One needing a decision gets an `agent-found` + `security` issue instead. An alert the
+# agent leaves with none of these gets a `you` issue from the workflow, so no alert is looked at
+# twice without the owner hearing about it.
 #
 # Dependabot alerts aren't handled (the workflow token can't read them), and secret scanning
 # alerts are never automated: only the owner can rotate a credential.
@@ -123,6 +125,11 @@ jobs:
         with:
           node-version-file: ${{ inputs.node_version_file }}
           node-version: ${{ inputs.node_version }}
+      # The agent can't write inside .git (Claude Code protects it), so its verdicts go to
+      # .agent-out/, excluded from git so it can never be committed
+      - name: Make the agent's output folder
+        if: steps.pick.outputs.count != '0'
+        run: mkdir -p .agent-out && echo '.agent-out/' >> .git/info/exclude
       - name: Note the start time
         id: start
         if: steps.pick.outputs.count != '0'
@@ -153,7 +160,7 @@ jobs:
               Then `git switch ${{ inputs.default_branch }}`.
             - If it's a false positive (the flagged data can't reach the sink in a harmful
               form, it's test-only code, or the code already sanitizes it in a way CodeQL
-              doesn't recognise): don't change code. Append one line to `.git/dismiss.tsv`:
+              doesn't recognise): don't change code. Append one line to `.agent-out/dismiss.tsv`:
               the alert number, a tab, the reason (exactly `false positive`, `used in tests` or
               `won't fix`), a tab, and a one-sentence comment (under 280 characters, no tabs)
               saying why, naming the code that makes it safe. A later step dismisses it. Be
@@ -180,7 +187,7 @@ jobs:
         run: |
           set -uo pipefail
           R="$GITHUB_REPOSITORY"
-          [ -s .git/dismiss.tsv ] || { echo "Nothing to dismiss"; exit 0; }
+          [ -s .agent-out/dismiss.tsv ] || { echo "Nothing to dismiss"; exit 0; }
           echo "### Dismissed code scanning alerts" >> "$GITHUB_STEP_SUMMARY"
           while IFS=$'\t' read -r n reason comment || [ -n "$n" ]; do
             if ! [[ $n =~ ^[0-9]+$ ]] || ! [[ " $PICKED " == *" $n "* ]]; then
@@ -196,7 +203,7 @@ jobs:
             else
               echo "::warning::Couldn't dismiss code scanning alert #$n"
             fi
-          done < .git/dismiss.tsv
+          done < .agent-out/dismiss.tsv
 
       # Issues the agent opened: never queued (security triage needs the owner), on the board
       - name: Tidy the issues the agent opened
@@ -222,4 +229,53 @@ jobs:
                 echo "::warning::Couldn't add #$n to the board"
             fi
             echo "Filed #$n"
+          done
+
+      # Whatever the agent did, a picked alert ends closed, named by a PR or named by an open
+      # issue. One with none of these would be picked again by every run, so it goes to the owner
+      # once: the pick step skips an alert an open issue names.
+      - name: Hand alerts with no outcome to the owner
+        if: always() && steps.start.outputs.since
+        env:
+          PICKED: ${{ steps.pick.outputs.picked }}
+          SINCE: ${{ steps.start.outputs.since }}
+          PROJECTS_TOKEN: ${{ secrets.PROJECTS_TOKEN }}
+          PROJECT_NUMBER: ${{ inputs.project_number }}
+        run: |
+          set -euo pipefail
+          R="$GITHUB_REPOSITORY"
+          issues=$(gh issue list -R "$R" --state open --limit 200 --json title,body --jq '.[] | .title, .body')
+          for n in $PICKED; do
+            alert=$(gh api "repos/$R/code-scanning/alerts/$n" \
+              --jq '[.state, .rule.id, "\(.most_recent_instance.location.path):\(.most_recent_instance.location.start_line)", .html_url] | @tsv') ||
+              { echo "::warning::Couldn't read code scanning alert #$n"; continue; }
+            IFS=$'\t' read -r state rule where url <<<"$alert"
+            [ "$state" = open ] || { echo "#$n: $state"; continue; }
+            pr=$(gh pr list -R "$R" --state all --head "security/codeql-$n" --json number,state,createdAt \
+              --jq '[.[] | select(.state == "OPEN" or .createdAt >= env.SINCE)][0].number // empty')
+            [ -z "$pr" ] || { echo "#$n: PR #$pr"; continue; }
+            if grep -qiE "code scanning alert #$n([^0-9]|$)" <<<"$issues"; then
+              echo "#$n: named by an open issue"; continue
+            fi
+            body="The security-fix agent looked at code scanning alert #$n and left no result: no PR, no dismissal and no question ($RUN_URL).
+
+          - Rule: \`$rule\`
+          - Where: \`$where\`
+          - Alert: $url
+
+          Fix it, or dismiss the alert on GitHub, then close this issue. While this issue is open the agent leaves the alert alone; closing it with the alert still open makes the agent try again."
+            made=$(gh issue create -R "$R" --title "Decide code scanning alert #$n: $rule" \
+              --label you --label security --body "$body")
+            echo "#$n: no outcome, opened $made"
+            echo "- Alert #$n had no outcome: $made" >> "$GITHUB_STEP_SUMMARY"
+            # A direct GraphQL add, as above: `gh project item-add --owner` fails here
+            if [ -n "$PROJECTS_TOKEN" ] && [ "$PROJECT_NUMBER" != 0 ]; then
+              add_q='mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}'
+              proj_q='query($login:String!,$number:Int!){user(login:$login){projectV2(number:$number){id}}}'
+              { proj=$(GH_TOKEN="$PROJECTS_TOKEN" gh api graphql -f query="$proj_q" -f login="$OWNER" \
+                  -F number="$PROJECT_NUMBER" --jq .data.user.projectV2.id) &&
+                node=$(gh api "repos/$R/issues/${made##*/}" --jq .node_id) &&
+                GH_TOKEN="$PROJECTS_TOKEN" gh api graphql -f query="$add_q" -f p="$proj" -f c="$node" >/dev/null; } ||
+                echo "::warning::Couldn't add $made to the board"
+            fi
           done

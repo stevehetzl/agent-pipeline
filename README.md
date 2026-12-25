@@ -25,7 +25,7 @@ concurrency and its settings (`with:`); copy them from [`templates/callers/`](te
 | `revise`       | Fixes or answers each finding of a `review-changes` review (at most 2 rounds)              | workflow_run of Review and CI, dispatch (`pr`)     |
 | `repair`       | Fixes a failed CI/deploy/E2E run, or opens an issue with the diagnosis                     | workflow_run of the watched workflows, dispatch    |
 | `resolve`      | Merges the default branch into conflicting agent and dependency PRs, and with `owner_prs` the owner's own | workflow_run of CI on main, schedule, dispatch     |
-| `security-fix` | Fixes or dismisses CodeQL alerts in `security/codeql-*` PRs                                | schedule, dispatch                                 |
+| `security-fix` | Fixes (`security/codeql-*` PRs) or dismisses CodeQL alerts; one left undecided → a `you` issue | schedule, dispatch                                 |
 | `deps-update`  | Two PRs a month: minor and patch updates, and each major that passes every check           | monthly schedule, dispatch                         |
 | `triage`       | Optional. Decides machine-filed issues (e.g. `error-report`): close, queue for the agent, or leave for the owner | issue opened/labelled, daily schedule, dispatch |
 

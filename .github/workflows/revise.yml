@@ -38,7 +38,7 @@ on:
         default: ''
       model:
         type: string
-        default: claude-opus-5-5
+        default: claude-sonnet-5-6
       max_turns:
         type: number
         default: 120

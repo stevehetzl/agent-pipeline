@@ -46,6 +46,10 @@ The first repo to use it is agent-console (`~/dev/agent-console`, called agent-e
   the queue skip it while N is open; an issue closing wakes the queue (the caller's
   `issues: closed` trigger). Implement adds the line when the agent stops on an unmerged
   dependency (it writes the refs to `.git/blocked-by`), instead of `agent-stuck`.
+- **A label added with the workflow token starts no workflow**, so a step that marks a PR
+  `agent-stuck` must start the queue itself, as Revise does; otherwise the next issue waits for
+  the schedule, which GitHub can delay by hours. Resolve doesn't yet: its callers would need
+  `actions: write` first (a reusable workflow asking for more than its caller has fails to start).
 - **`v1` is a moving tag**: after a fix has run in a repo on `@main` (or a branch), move it with
   `git tag -fa v1 -m "…" && git push -f origin v1`; a breaking change to inputs is `v2`.
 - **The replay gate** (#14, owner's call 2026-11-29): before moving `v1` over a change to what

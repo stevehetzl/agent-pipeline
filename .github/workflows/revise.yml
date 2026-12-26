@@ -4,7 +4,8 @@
 # review. Runs automatically on agent PRs (`agent-pr`), repair fix PRs (`claude/fix-*`) and the
 # monthly update and security agents' PRs (`deps/*`, `security/*`); on any other PR only when the
 # owner adds the `agent-fix` label or runs this by hand. At most `max_rounds` rounds per PR; then
-# the PR gets `agent-stuck` and the owner is mentioned.
+# the PR gets `agent-stuck` and the owner is mentioned, and the agent queue is started: a label added
+# with the workflow token starts no workflow, so the queue wouldn't move past the PR by itself.
 #
 # Dependabot PRs (`dependabot/*`) are handled too, after a review-changes review or a failed CI
 # run: the agent fixes what the upgrade breaks, or declines the update (a comment and
@@ -63,6 +64,10 @@ on:
         description: A CI workflow file with workflow_dispatch, started if the agent's push didn't start CI; empty for none
         type: string
         default: ''
+      queue_workflow:
+        description: The caller's agent-queue workflow file, started when a PR gets agent-stuck
+        type: string
+        default: agent-queue.yml
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
@@ -152,6 +157,7 @@ jobs:
             --jq "[.[] | select(.body | contains(env.MARKER))] | length" | awk '{s+=$1} END {print s+0}')
           if [ "$rounds" -ge "$MAX_ROUNDS" ]; then
             gh pr edit "$number" -R "$R" --add-label agent-stuck
+            echo "stuck=true" >> "$GITHUB_OUTPUT"
             gh pr comment "$number" -R "$R" --body "@$OWNER the review still asks for changes after $rounds revision rounds, so this PR needs you. Merge it, push a fix, close it, or add \`hold\`; for an agent PR the queue moves on after that."
             exit 0
           fi
@@ -333,6 +339,7 @@ jobs:
           done
 
       - name: Post the replies and check the follow-up
+        id: follow_up
         if: always() && steps.decide.outputs.pr
         env:
           PR: ${{ steps.decide.outputs.pr }}
@@ -365,6 +372,7 @@ jobs:
           new_sha=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)
           if [ "$new_sha" = "$OLD_SHA" ]; then
             gh pr edit "$PR" -R "$R" --add-label agent-stuck
+            echo "stuck=true" >> "$GITHUB_OUTPUT"
             gh pr comment "$PR" -R "$R" --body "@$OWNER the revision run pushed nothing ($RUN_URL), so this PR needs you."
             exit 0
           fi
@@ -376,3 +384,12 @@ jobs:
           if [ "$review" -eq 0 ]; then
             gh pr comment "$PR" -R "$R" --body "@$OWNER the revision is pushed ($new_sha) but no review started for it. Push again or re-run the review."
           fi
+
+      # The agent-stuck label above starts no workflow (it's added with the workflow token), so
+      # start the queue: it moves past one stuck PR
+      - name: Start the queue past a stuck PR
+        if: always() && (steps.decide.outputs.stuck == 'true' || steps.follow_up.outputs.stuck == 'true')
+        env:
+          QUEUE: ${{ inputs.queue_workflow }}
+        run: |
+          gh workflow run "$QUEUE" -R "$GITHUB_REPOSITORY" || echo "::warning::Couldn't start $QUEUE"

@@ -35,11 +35,11 @@ const answer = v => {
 const what = a.slice(0, 2).join(' ');
 if (what === 'run list') answer([]);
 else if (what === 'pr list') answer(s.prs);
-else if (what === 'issue list') answer(Object.keys(s.issues).map(n => ({ number: +n })));
-else if (what === 'issue view') answer({ state: 'OPEN', author: { login: 'o' }, labels: [{ name: 'agent' }], body: s.issues[a[2]] });
+else if (what === 'issue list') answer(s.listed || Object.keys(s.issues).map(n => ({ number: +n })));
+else if (what === 'issue view') answer({ state: 'OPEN', author: { login: 'o' }, labels: [{ name: 'agent' }], body: s.issues[a[2]], ...s.meta });
 else if (a[0] === 'api' && a[1].endsWith('/comments')) answer(s.comments);
 else if (a[0] === 'api' && a[1].includes('/issues/events')) answer([]);
-else if (a[0] === 'api') answer([{ event: 'labeled', label: { name: 'agent' }, actor: { login: 'o' } }]);
+else if (a[0] === 'api') answer([{ event: 'labeled', label: { name: 'agent' }, actor: { login: s.labelled_by || 'o' } }]);
 else fs.appendFileSync(process.env.GH_LOG, a.join(' ') + '\\n');
 `;
 
@@ -64,8 +64,8 @@ function run(script, state, env = {}) {
     return { log: text('log'), output: text('output'), stdout: r.stdout };
 }
 
-const queue = issues =>
-    run(step(read('agent-queue.yml'), 'Start the next issue if nothing is in flight'), { issues }, {
+const queue = (issues, more = {}) =>
+    run(step(read('agent-queue.yml'), 'Start the next issue if nothing is in flight'), { issues, ...more }, {
         PROJECTS_TOKEN: '', PROJECT_NUMBER: '0', IMPLEMENT: 'implement.yml', CI_WORKFLOW: 'CI',
         DEFAULT_BRANCH: 'main', EVENT: 'schedule', PR_ACTION: '', PR_MERGED: '', PR_BRANCH: ''
     });
@@ -112,4 +112,33 @@ test('every step of Revise that marks a PR stuck leads to the queue', () => {
     assert.match(yaml, /if: always\(\) && \(steps\.decide\.outputs\.stuck == 'true' \|\| steps\.follow_up\.outputs\.stuck == 'true'\)/);
     const { log } = run(step(yaml, 'Start the queue past a stuck PR'), {}, { QUEUE: 'agent-queue.yml' });
     assert.equal(log, 'workflow run agent-queue.yml -R o/r\n');
+});
+
+const found = (...labels) => ({
+    labelled_by: 'github-actions[bot]',
+    meta: { author: { login: 'app/claude' }, labels: ['agent', ...labels].map(name => ({ name })) }
+});
+
+test('a label the workflow added starts an agent-found bug or documentation issue, nothing else', () => {
+    for (const type of ['bug', 'documentation']) {
+        assert.match(queue({ 5: 'x' }, found('agent-found', type)).log, /issue=5$/m, type);
+        assert.equal(queue({ 5: 'x' }, found('agent-found', type, 'security')).log, '', `${type}, security`);
+    }
+    assert.equal(queue({ 5: 'x' }, found('agent-found', 'enhancement')).log, '');
+    assert.equal(queue({ 5: 'x' }, found('documentation')).log, '');
+});
+
+test('implement and revise queue agent-found bugs and documentation, not security or features', () => {
+    const TIDY = 'Tidy the issues the agent opened';
+    for (const file of ['implement.yml', 'revise.yml']) {
+        const queued = (...labels) =>
+            run(step(read(file), TIDY), {
+                issues: { 5: 'x' },
+                listed: [{ number: 5, author: { login: 'app/claude' }, createdAt: '2026-01-02', labels: labels.map(name => ({ name })) }]
+            }, { SINCE: '2026-01-01', PROJECTS_TOKEN: '', PROJECT_NUMBER: '0', RUN_URL: 'https://run' }).log.includes('--add-label agent');
+        assert.equal(queued('agent-found', 'bug'), true, file);
+        assert.equal(queued('agent-found', 'documentation'), true, file);
+        assert.equal(queued('agent-found', 'documentation', 'security'), false, file);
+        assert.equal(queued('agent-found', 'enhancement'), false, file);
+    }
 });

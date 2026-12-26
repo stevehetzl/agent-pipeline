@@ -36,7 +36,8 @@ The first repo to use it is agent-console (`~/dev/agent-console`, called agent-e
   them); `npm test` checks every template fills with no placeholder left. Optional callers (only
   added with a bootstrap flag, e.g. triage with `--triage-label`) live in `templates/optional/`.
 - **Who may queue work:** the agent queue starts an issue only if the owner added `agent`, or
-  github-actions[bot] did on an agent-found bug the Claude app opened, or on an issue the
+  github-actions[bot] did on an agent-found bug or documentation issue (the latter since
+  2026-12-26, the owner's call) the Claude app opened, or on an issue the
   triage workflow labelled `triaged`; never on a `security` issue. Widening this is the owner's
   call.
 - **The queue doesn't trust GitHub's filtered issue list** (#20: it can be stale for 20+

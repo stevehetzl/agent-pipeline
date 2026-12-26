@@ -18,11 +18,11 @@ concurrency and its settings (`with:`); copy them from [`templates/callers/`](te
 
 | Workflow       | What it does                                                                               | Caller runs on                                     |
 | -------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------- |
-| `agent-queue`  | Starts `implement` on the next `agent` issue, in board order, one at a time; waits on `Blocked by #N` | issue labelled or closed, `agent-stuck`/`you` removed, agent PR closed/labelled, schedule |
+| `agent-queue`  | Starts `implement` on the next `agent` issue, in board order, one at a time; waits on `Blocked by #N`; `Needs a local session` → `you` | issue labelled or closed, `agent-stuck`/`you` removed, agent PR closed/labelled, schedule |
 | `implement`    | The agent works one issue: branch, change, checks, PR labelled `agent-pr`                  | dispatch (`issue`), from the queue                 |
 | `review`       | Claude reviews each PR (inline comments, the issue's "Done when"), labels the verdict      | pull_request                                       |
 | `automerge`    | Merges a PR when CI passed and the review said `review-ok`; parks held paths `needs-owner` | workflow_run of CI and Review, push, dispatch      |
-| `revise`       | Fixes or answers each finding of a `review-changes` review (at most 2 rounds)              | workflow_run of Review and CI, dispatch (`pr`)     |
+| `revise`       | Fixes or answers each finding of a `review-changes` review (at most 2 rounds), then `agent-stuck` and on with the queue | workflow_run of Review and CI, dispatch (`pr`)     |
 | `repair`       | Fixes a failed CI/deploy/E2E run, or opens an issue with the diagnosis                     | workflow_run of the watched workflows, dispatch    |
 | `resolve`      | Merges the default branch into conflicting agent and dependency PRs, and with `owner_prs` the owner's own | workflow_run of CI on main, schedule, dispatch     |
 | `security-fix` | Fixes (`security/codeql-*` PRs) or dismisses CodeQL alerts; one left undecided → a `you` issue | schedule, dispatch                                 |

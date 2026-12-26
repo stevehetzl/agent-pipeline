@@ -42,7 +42,8 @@ __CHECKS__
   is open and starts it once they close; the agent adds the line itself when it finds an
   unmerged dependency, so the issue waits rather than going `agent-stuck`.
 - Agents can't push `.github/workflows/`: work that only changes those files needs a local
-  session, not the `agent` label.
+  session, not the `agent` label. Start the issue's body with `Needs a local session` and the
+  queue gives it to the owner (`you`) instead of an agent.
 - Resolve also keeps the owner's own PRs free of conflicts (`owner_prs`); `no-resolve` on a PR
   leaves it alone.
 - Write issues for the agent with everything it needs in the body: it can't ask.

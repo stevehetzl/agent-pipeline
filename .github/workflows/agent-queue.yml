@@ -12,6 +12,8 @@
 #
 # An issue waits, without being marked stuck, while an issue named in a line of its body like
 # `Blocked by #5` (or `Blocked by owner/repo#5, #7`) is open; an issue closing wakes the queue.
+# An issue whose body has a line starting `Needs a local session` (work in .github/workflows/, which
+# agents can't push) gets `you` instead of an agent.
 # GitHub's filtered issue list can be stale, so each candidate is read directly before it starts
 # and issues labelled in the last 7 days are added from the issue events.
 #
@@ -250,6 +252,12 @@ jobs:
                          [[ $meta == *,bug,* ]]; } || [[ $meta == *,triaged,* ]]; }; }; then
                 echo "#$n: agent label not added by $OWNER, skipped"; continue
               fi
+            fi
+            # Agents can't push .github/workflows/: hand it to the owner without spending a run on it
+            if jq -r '.body // ""' <<<"$info" | grep -q '^Needs a local session'; then
+              gh issue edit "$n" -R "$R" --add-label you
+              gh issue comment "$n" -R "$R" --body "@$OWNER this issue says it needs a local session (agents can't push \`.github/workflows/\`), so the queue skips it. To have an agent try anyway, take that line out of the issue and remove \`you\`."
+              echo "#$n: needs a local session, labelled you"; continue
             fi
             gh workflow run "$IMPLEMENT" -R "$R" --ref "$DEFAULT_BRANCH" -f issue="$n"
             echo "Started $IMPLEMENT on #$n"

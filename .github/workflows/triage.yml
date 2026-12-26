@@ -73,13 +73,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 50
+      # The agent can't write inside .git (Claude Code protects it), so its decisions go to
+      # .agent-out/, excluded from git so it can never be committed
+      - name: Make the agent's output folder
+        run: mkdir -p .agent-out && echo '.agent-out/' >> .git/info/exclude
       # The issues to triage, oldest first, each written to .git/triage/in/<n>.md (inside .git,
       # so nothing here can be committed)
       - name: Collect untriaged issues
         id: collect
         run: |
           set -euo pipefail
-          mkdir -p .git/triage/in .git/triage/out
+          mkdir -p .git/triage/in
           nums=$(gh issue list -R "$R" --state open --label "$LABEL" --limit 200 \
             --json number,labels --jq '[.[] | select(.labels | map(.name) | index("triaged") | not)
               | .number] | sort | .[:'"$MAX"'] | .[]')
@@ -123,7 +127,7 @@ jobs:
               that only changes files under `.github/workflows/`: agents can't push those, so
               say it needs a local session.
 
-            Write each decision as JSON to .git/triage/out/<number>.json and nothing else there:
+            Write each decision as JSON to .agent-out/<number>.json and nothing else there:
             {"decision": "close" | "queue" | "leave",
              "reason": "one to three sentences, shown to the owner as a comment",
              "duplicate_of": <issue number or null>,
@@ -146,7 +150,7 @@ jobs:
           set -euo pipefail
           comment() { gh issue comment "$1" -R "$R" --body "$2" >/dev/null; }
           for n in ${{ steps.collect.outputs.issues }}; do
-            f=.git/triage/out/$n.json
+            f=.agent-out/$n.json
             decision=$(jq -r '.decision // empty' "$f" 2>/dev/null || true)
             reason=$(jq -r '.reason // empty' "$f" 2>/dev/null | head -c 2000 || true)
             if [ -z "$reason" ] || ! [[ $decision =~ ^(close|queue|leave)$ ]]; then

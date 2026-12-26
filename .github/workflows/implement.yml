@@ -131,6 +131,10 @@ jobs:
               "\n---\nComment by the owner:\n\n\(.body)\n"] | join(""))' > .git/task.md
           wc -c .git/task.md
           gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body "The agent started on this issue: $RUN_URL"
+      # The agent can't write inside .git (Claude Code protects it), so what it's blocked by goes
+      # to .agent-out/, excluded from git so it can never be committed
+      - name: Make the agent's output folder
+        run: mkdir -p .agent-out && echo '.agent-out/' >> .git/info/exclude
       - name: Note the start time
         id: start
         run: echo "since=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
@@ -181,7 +185,7 @@ jobs:
             If it can't be done only because another issue's work isn't on
             `${{ inputs.default_branch }}` yet (its PR is open or unmerged), open no PR: write
             that issue as `#N` (or `owner/repo#N` in another repo), one per line, to
-            .git/blocked-by, explain with `gh issue comment ${{ inputs.issue }}`, and stop. The
+            .agent-out/blocked-by, explain with `gh issue comment ${{ inputs.issue }}`, and stop. The
             issue then waits for it instead of going to the owner as stuck.
 
             Never push to ${{ inputs.default_branch }}, never touch a secret or a secret file,
@@ -275,8 +279,8 @@ jobs:
             # queue start it once those are closed, rather than asking the owner. Only refs to
             # other issues that are open count; anything else is stuck as before.
             open=()
-            if [ -f .git/blocked-by ]; then
-              for ref in $(grep -oE '^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+$' .git/blocked-by | sort -u | head -5); do
+            if [ -f .agent-out/blocked-by ]; then
+              for ref in $(grep -oE '^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+$' .agent-out/blocked-by | sort -u | head -5); do
                 repo=${ref%#*}; num=${ref#*#}; [ -n "$repo" ] || repo=$GITHUB_REPOSITORY
                 [ "$repo/$num" = "$GITHUB_REPOSITORY/$ISSUE" ] && continue
                 state=$(gh issue view "$num" -R "$repo" --json state --jq .state 2>/dev/null || true)

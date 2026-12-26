@@ -46,7 +46,10 @@ The first repo to use it is agent-console (`~/dev/agent-console`, called agent-e
 - **`Blocked by #N`** (#21): a line in an issue's body (`owner/repo#N` for another repo) makes
   the queue skip it while N is open; an issue closing wakes the queue (the caller's
   `issues: closed` trigger). Implement adds the line when the agent stops on an unmerged
-  dependency (it writes the refs to `.git/blocked-by`), instead of `agent-stuck`.
+  dependency (it writes the refs to `.agent-out/blocked-by`), instead of `agent-stuck`.
+- **Never ask an agent to write inside `.git`** (#36): Claude Code protects it and may refuse. What
+  it reads may be there; what it writes goes to `.agent-out/`, which a step before it creates and
+  excludes from git. `test/agent-output.test.mjs` checks every workflow's prompt.
 - **A label added with the workflow token starts no workflow**, so a step that marks a PR
   `agent-stuck` must start the queue itself, as Revise does; otherwise the next issue waits for
   the schedule, which GitHub can delay by hours. Resolve doesn't yet: its callers would need

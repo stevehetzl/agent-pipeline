@@ -4,7 +4,7 @@
 # `agent`, are worked. The agent sees the issue body and the owner's comments only (anyone can
 # comment on a public repo). CI and the review then run on the PR, and auto-merge merges it or
 # parks it with needs-owner. Follow-ups it finds become `agent-found` issues (at most 3 a run);
-# agent-found bugs are queued at once, everything else waits for the owner's `agent` label.
+# agent-found bugs and documentation are queued at once, everything else waits for the owner's `agent` label.
 #
 # The caller is a workflow_dispatch workflow with an `issue` input and a `concurrency:
 # implement` group; see templates/callers/implement.yml.
@@ -98,7 +98,7 @@ jobs:
             by=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/events" --paginate \
               --jq '.[] | select(.event == "labeled" and .label.name == "agent") | .actor.login' | tail -n 1)
             auto_bug=false
-            if jq -e '.labels | map(.name) | (index("agent-found") and index("bug") and (index("security") | not))' <<<"$info" >/dev/null; then
+            if jq -e '.labels | map(.name) | (index("agent-found") and (index("bug") or index("documentation")) and (index("security") | not))' <<<"$info" >/dev/null; then
               auto_bug=true
             fi
             [ "$by" = "$OWNER" ] || { [ "$auto_bug" = true ] && [ "$by" = "github-actions[bot]" ]; } ||
@@ -195,7 +195,7 @@ jobs:
 
       # The agent may file follow-ups as issues. Enforced here, not trusted to the agent: only
       # issues the Claude app opened during this run, at most 3 kept, never queued by the agent
-      # (agent, you and hold are stripped), agent-found bugs queued by this step, and each added
+      # (agent, you and hold are stripped), agent-found bugs and documentation queued by this step, and each added
       # to the board when PROJECTS_TOKEN is set. Inline rather than a script: the checkout is the
       # agent's to edit.
       - name: Tidy the issues the agent opened
@@ -223,10 +223,10 @@ jobs:
             for l in agent you hold; do
               if grep -qx "$l" <<<"$labels"; then gh issue edit "$n" -R "$R" --remove-label "$l"; fi
             done
-            # Agent-found bugs go straight to the queue; features, security and decisions wait for
+            # Agent-found bugs and documentation go straight to the queue; features, security and decisions wait for
             # the owner's `agent` label. The queue accepts this label from the workflow.
             # ...except one that only changes .github/workflows/, which agents can't push
-            if grep -qx bug <<<"$labels" && ! grep -qx security <<<"$labels"; then
+            if grep -qxE 'bug|documentation' <<<"$labels" && ! grep -qx security <<<"$labels"; then
               if gh issue view "$n" -R "$R" --json body --jq .body | grep -q '^Needs a local session'; then
                 echo "#$n only changes .github/workflows/: not queued"
               else

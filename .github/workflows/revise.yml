@@ -297,7 +297,7 @@ jobs:
             --allowedTools "Read,Glob,Grep,Edit,Write,Bash(git:*),Bash(cd:*),Bash(ls:*),Bash(mkdir:*),Bash(mv:*),Bash(rm:*),Bash(gh pr diff:*),Bash(gh issue list:*),Bash(gh issue create:*),${{ inputs.extra_allowed_tools }}"
 
       # As in implement: only issues the Claude app opened during this run, at most 3 kept, never
-      # queued by the agent, agent-found bugs queued here, each added to the board.
+      # queued by the agent, agent-found bugs and documentation queued here, each added to the board.
       - name: Tidy the issues the agent opened
         if: always() && steps.start.outputs.since
         env:
@@ -323,7 +323,7 @@ jobs:
             for l in agent you hold; do
               if grep -qx "$l" <<<"$labels"; then gh issue edit "$n" -R "$R" --remove-label "$l"; fi
             done
-            if grep -qx bug <<<"$labels" && ! grep -qx security <<<"$labels"; then
+            if grep -qxE 'bug|documentation' <<<"$labels" && ! grep -qx security <<<"$labels"; then
               gh issue edit "$n" -R "$R" --add-label agent
             fi
             if [ -n "$PROJECTS_TOKEN" ] && [ "$PROJECT_NUMBER" != 0 ]; then

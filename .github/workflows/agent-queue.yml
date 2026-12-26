@@ -18,7 +18,7 @@
 # and issues labelled in the last 7 days are added from the issue events.
 #
 # Besides the owner's label, two `agent` labels added by github-actions[bot] count: implement's
-# agent-found bugs (opened by the Claude app), and issues the triage workflow queued (labelled
+# agent-found bugs and documentation (opened by the Claude app), and issues the triage workflow queued (labelled
 # `triaged`). Neither may carry `security`.
 #
 # The owner removing `agent-stuck` or `you` from an issue (a retry) wakes the queue too (#24):
@@ -242,14 +242,14 @@ jobs:
             by=$(gh api "repos/$R/issues/$n/events" --paginate \
               --jq '.[] | select(.event == "labeled" and .label.name == "agent") | .actor.login' | tail -n 1)
             if [ "$by" != "$OWNER" ]; then
-              # The implement workflow labels agent-found bugs itself: accept that only for an
-              # issue the Claude app opened with agent-found + bug and no security label. The
+              # The implement workflow labels agent-found bugs and documentation itself: accept that only for an
+              # issue the Claude app opened with agent-found + bug or documentation and no security label. The
               # triage workflow (triage.yml) queues issues it rewrote: accept that only for an
               # issue labelled triaged and not security (authors are already limited above).
               meta=$(jq -r '"\(.author.login) ,\([.labels[].name] | join(",")),"' <<<"$info")
               if ! { [ "$by" = "github-actions[bot]" ] && [[ $meta != *,security,* ]] &&
                      { { [[ $meta == "app/claude "* ]] && [[ $meta == *,agent-found,* ]] &&
-                         [[ $meta == *,bug,* ]]; } || [[ $meta == *,triaged,* ]]; }; }; then
+                         [[ $meta == *,bug,* || $meta == *,documentation,* ]]; } || [[ $meta == *,triaged,* ]]; }; }; then
                 echo "#$n: agent label not added by $OWNER, skipped"; continue
               fi
             fi

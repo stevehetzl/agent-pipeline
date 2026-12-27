@@ -90,7 +90,7 @@ test('the summary has the links and the steps, and no secret', t => {
     delete s.manual_steps;
     assert.deepEqual(s, {
         ok: true, dry_run: false, repo: 'https://github.com/o/app',
-        board: 'https://github.com/users/o/projects/7', first_issue: 'https://example.test/issues/1'
+        board: 'https://github.com/users/o/projects/7', first_issue: 'https://example.test/issues/1', production: null
     });
     assert.doesNotMatch(r.stdout + JSON.stringify(r.summary()), /secret-value/);
     assert.doesNotMatch(call(r, 'issue create').stdin, /secret-value/);

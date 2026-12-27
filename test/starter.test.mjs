@@ -1,12 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { add_overlay, bare_env, hand_over, left_out, parse_args } from '../bin/starter.mjs';
 import { first_files, read_app } from '../bin/new-project.mjs';
 import { bootstrap as run_bootstrap, folder } from './bootstrap.mjs';
 
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bootstrap = (t, app, args = [], more = {}) => run_bootstrap(t, ['--from', app, ...args], more);
 
 test('the starter checks its name and description', () => {

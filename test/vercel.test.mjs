@@ -9,7 +9,7 @@ const LINK = { type: 'github', org: 'o', repo: 'app', repoId: 42, productionBran
 const DOMAINS = { domains: [{ name: 'app.vercel.app', verified: true }] };
 
 /** Runs it against a fake Vercel: `answers` maps "METHOD /path" to [status, body] or a function. */
-async function run(answers, more = {}) {
+async function run(answers, { site_status = 200, ...more } = {}) {
     const calls = [];
     const said = [];
     let time = 0;
@@ -17,7 +17,7 @@ async function run(answers, more = {}) {
         const u = new URL(url);
         if (u.host !== 'api.vercel.com') {
             assert.equal(init.headers, undefined, 'the token goes to Vercel only');
-            return { status: 200 };
+            return { status: site_status };
         }
         const key = `${init.method} ${u.pathname}`;
         assert.equal(init.headers.authorization, `Bearer ${TOKEN}`);
@@ -93,6 +93,27 @@ test('a live project is left as it is', async () => {
     assert.deepEqual(r.wrote, []);
 });
 
+test("a finished deployment whose site doesn't answer isn't called live, nor deployed again", async () => {
+    const r = await run(
+        { ...there, 'GET /v7/deployments': [200, { deployments: [{ uid: 'a', state: 'READY' }] }] },
+        { site_status: 500 }
+    );
+    assert.match(r.error.message, /https:\/\/app\.vercel\.app doesn't answer 200/);
+    assert.deepEqual(r.wrote, []);
+    assert.deepEqual(r.said, []);
+});
+
+test('a build that gets no address fails with the reason, without waiting', async () => {
+    let n = 0;
+    const aliasError = { code: 'x', message: 'Domain taken' };
+    const r = await run({
+        ...there,
+        'GET /v13/deployments/dpl_1': () => (n++, [200, { readyState: 'READY', aliasAssigned: false, aliasError }])
+    });
+    assert.match(r.error.message, /Domain taken/);
+    assert.equal(n, 1);
+});
+
 test('a deployment under way is waited for, not started again', async () => {
     const r = await run({
         ...there,
@@ -145,10 +166,10 @@ test('a dry run only reads', async () => {
 });
 
 // The whole script, with its fetch replaced (no test talks to Vercel)
-function whole(t, body) {
+function whole(t, body, more) {
     const dir = folder(t, { 'fetch.mjs': `globalThis.fetch = async (url, init) => { ${body} };` });
     return bootstrap(t, ['--vercel', '--vercel-team', 'team'], {
-        VERCEL_TOKEN: TOKEN, NODE_OPTIONS: `--import=${path.join(dir, 'fetch.mjs')}`
+        VERCEL_TOKEN: TOKEN, NODE_OPTIONS: `--import=${path.join(dir, 'fetch.mjs')}`, ...more
     });
 }
 
@@ -162,20 +183,28 @@ test('when Vercel refuses, the rest is done, the step is left to a person and th
     assert.ok(!(r.stdout + r.stderr + r.log()).includes(TOKEN));
 });
 
-test('a live site is in the summary and becomes the homepage', t => {
+const live = () => {
     const answers = {
         '/v9/projects/app': project,
         '/v9/projects/prj_1/domains': DOMAINS,
         '/v7/deployments': { deployments: [{ uid: 'a', readyState: 'READY' }] }
     };
-    const r = whole(
-        t,
-        `const v = ${JSON.stringify(answers)}[new URL(url).pathname]; return { ok: true, status: 200, json: async () => v };`
-    );
+    return `const v = ${JSON.stringify(answers)}[new URL(url).pathname]; return { ok: true, status: 200, json: async () => v };`;
+};
+
+test('a live site is in the summary and becomes the homepage', t => {
+    const r = whole(t, live());
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.summary().production, 'https://app.vercel.app');
     assert.ok(r.log().includes('-f homepage=https://app.vercel.app'));
     assert.doesNotMatch(r.log(), /import the repo in Vercel/);
+});
+
+test('a homepage GitHub refuses is left to a person, and the rest is done', t => {
+    const r = whole(t, live(), { REFUSE: 'homepage=' });
+    assert.equal(r.status, 0, r.stderr);
+    const issue = r.calls().find(c => c.call.startsWith('issue create'));
+    assert.match(issue.stdin, /Set the repo's website to https:\/\/app\.vercel\.app/);
 });
 
 test('--vercel needs its token and team before anything is made', t => {

@@ -101,12 +101,22 @@ export async function ensure_vercel(o) {
         return url;
     };
 
+    // A finished build doesn't show that the address serves it. No token here: it's the public site
+    const answers = async url =>
+        (await f(url, { signal: AbortSignal.timeout(30_000) }).catch(() => null))?.status === 200;
+
     const { deployments } = await call('GET', '/v7/deployments', {
         query: { projectId: project.id, target: 'production', limit: '20' }
     });
     const state = d => d.readyState || d.state;
     if (deployments.some(d => state(d) === 'READY')) {
         const url = await site();
+        if (!(await answers(url))) {
+            await sleep(5000); // once more, in case it was a hiccup
+            if (!(await answers(url))) {
+                throw new VercelError(`it's deployed, but ${url} doesn't answer 200`, { link: dashboard });
+            }
+        }
         ok(`${team}/${name} is live: ${url}`);
         return url;
     }
@@ -142,17 +152,15 @@ export async function ensure_vercel(o) {
         });
         link = d.inspectorUrl || link;
         if (d.readyState === 'READY' && d.aliasAssigned) break;
+        if (d.aliasError) {
+            throw new VercelError(`it's built but got no address: ${clean(d.aliasError.message)}`, { link });
+        }
         if (d.readyState && d.readyState !== 'READY' && !WAITING.includes(d.readyState)) {
             throw new VercelError(`the deployment ended as ${d.readyState}`, { link });
         }
         await wait(link);
     }
     const url = await site();
-    // No token here: this is the public site
-    while (
-        (await f(url, { signal: AbortSignal.timeout(30_000) }).catch(() => null))?.status !== 200
-    ) {
-        await wait(link);
-    }
+    while (!(await answers(url))) await wait(link);
     return url;
 }

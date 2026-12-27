@@ -692,7 +692,7 @@ async function ensure_hosting(o, full, branch) {
     const repo = gh_json(['api', `repos/${full}`], { allow_fail: true });
     try {
         summary.production = await ensure_vercel({
-            token: o.vercel_token, team: o.vercel_team, name: o.name, full, repo_id: repo?.id,
+            token: o.vercel_token, team: o.vercel_team, name: o.name.toLowerCase(), full, repo_id: repo?.id,
             branch, dry, did, ok
         });
     } catch (e) {
@@ -706,7 +706,14 @@ async function ensure_hosting(o, full, branch) {
     }
     if (!summary.production || repo?.homepage) return;
     did(`set the repo's homepage to ${summary.production}`);
-    if (!dry) gh(['api', '-X', 'PATCH', `repos/${full}`, '-f', `homepage=${summary.production}`]);
+    if (dry) return;
+    const set = gh(['api', '-X', 'PATCH', `repos/${full}`, '-f', `homepage=${summary.production}`], {
+        allow_fail: true
+    });
+    if (set === null) {
+        console.log('  ! GitHub refused, left to a person');
+        manual.push(`Set the repo's website to ${summary.production}: https://github.com/${full} → About → ⚙.`);
+    }
 }
 
 function ensure_first_issue(o, owner, full) {
@@ -770,6 +777,8 @@ async function main() {
     if (o.vercel) {
         if (!vercel_token) fail('--vercel needs a token in VERCEL_TOKEN');
         if (!o.vercel_team) fail('--vercel needs --vercel-team <slug>');
+        // Vercel's rule for project names (it also wants lower case, which is ours to change)
+        if (o.name.includes('---')) fail("Vercel doesn't take a name with ---");
         o.vercel_token = vercel_token;
     }
     if (o.secrets_file && !fs.existsSync(o.secrets_file)) fail(`No such file: ${o.secrets_file}`);

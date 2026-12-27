@@ -41,9 +41,11 @@ __CHECKS__
   `Blocked by #12` (or `Blocked by owner/repo#12, #13`). The queue skips it while any of them
   is open and starts it once they close; the agent adds the line itself when it finds an
   unmerged dependency, so the issue waits rather than going `agent-stuck`.
-- Agents can't push `.github/workflows/`: work that only changes those files needs a local
-  session, not the `agent` label. Start the issue's body with `Needs a local session` and the
-  queue gives it to the owner (`you`) instead of an agent.
+- An agent can push `.github/workflows/` only for an issue labelled `workflows`. Start the
+  issue's body with `Changes .github/workflows/.` and the queue adds the label; the PR then waits
+  for the owner (`needs-owner`). Agents never add the label themselves.
+- An issue an agent can't do (it needs the owner's Mac, say) starts with `Needs a local session`:
+  the queue gives it to the owner (`you`).
 - Resolve also keeps the owner's own PRs free of conflicts (`owner_prs`); `no-resolve` on a PR
   leaves it alone.
 - Write issues for the agent with everything it needs in the body: it can't ask.

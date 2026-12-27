@@ -5,6 +5,9 @@
 # also checks the diff against the "Done when" list of the issues the PR closes (only issues
 # opened by the owner or the Claude app, with the owner's comments only).
 #
+# Claude's action refuses to run when the PR changes the caller of this workflow, so such a PR
+# gets no review: it's labelled needs-owner instead of a verdict.
+#
 # The caller runs on pull_request (opened, synchronize, ready_for_review, reopened) with a
 # per-PR `concurrency` group that cancels in progress; see templates/callers/review.yml. Its name
 # must match the `review_workflow` input of auto-merge (default "Review").
@@ -153,6 +156,8 @@ jobs:
             --permission-mode default
             --allowedTools "Read,Glob,Grep,mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
       - name: Label the verdict
+        env:
+          CALLER: ${{ github.workflow_ref }} # owner/repo/.github/workflows/review.yml@ref
         run: |
           set -euo pipefail
           # Claude's comments on this PR since the review started; the verdict is in the last one
@@ -163,6 +168,14 @@ jobs:
             'Verdict: review-ok') label=review-ok ;;
             'Verdict: review-changes') label=review-changes ;;
             *)
+              file=${CALLER#"$GITHUB_REPOSITORY/"}; file=${file%%@*}
+              files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename')
+              if grep -qxF "$file" <<<"$files"; then
+                gh pr comment "$PR" -R "$GITHUB_REPOSITORY" \
+                  --body "@$OWNER this PR changes \`$file\`, the workflow that runs the review, so Claude can't review it. It needs your review."
+                gh pr edit "$PR" -R "$GITHUB_REPOSITORY" --add-label needs-owner
+                echo "Changes $file: needs-owner"; exit 0
+              fi
               label=review-changes
               gh pr comment "$PR" -R "$GITHUB_REPOSITORY" \
                 --body 'The review left no verdict line, so this PR is marked review-changes. Push again or re-run the Review workflow.'

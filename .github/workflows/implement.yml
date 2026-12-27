@@ -6,6 +6,11 @@
 # parks it with needs-owner. Follow-ups it finds become `agent-found` issues (at most 3 a run);
 # agent-found bugs and documentation are queued at once, everything else waits for the owner's `agent` label.
 #
+# The agent can push files under .github/workflows/ only when the issue has the `workflows` label
+# and the owner or a workflow (the queue) added it: only then does the run ask for a token with
+# that permission. A changed workflow can run from the branch, with the repo's secrets, before
+# anyone reviews it. Its PR gets the label too, for revise.
+#
 # The caller is a workflow_dispatch workflow with an `issue` input and a `concurrency:
 # implement` group; see templates/callers/implement.yml.
 name: Implement
@@ -109,6 +114,15 @@ jobs:
           if jq -e '.labels | map(.name) | (index("agent-stuck") or index("you"))' <<<"$info" >/dev/null; then
             fail "is labelled agent-stuck or you"
           fi
+          # The `workflows` label counts only from the owner or a workflow, never from an agent
+          workflows=false
+          if jq -e '.labels | map(.name) | index("workflows")' <<<"$info" >/dev/null; then
+            by=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/events" --paginate \
+              --jq '.[] | select(.event == "labeled" and .label.name == "workflows") | .actor.login' | tail -n 1)
+            if [ "$by" = "$OWNER" ] || [ "$by" = "github-actions[bot]" ]; then workflows=true
+            else echo "::warning::Ignoring the workflows label on #$ISSUE: added by ${by:-nobody known}"; fi
+          fi
+          echo "workflows=$workflows" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.default_branch }}
@@ -143,6 +157,7 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # The queue starts this with the workflow token, so the actor is github-actions
           allowed_bots: github-actions,claude
+          additional_permissions: "${{ steps.check.outputs.workflows == 'true' && 'workflows: write' || '' }}"
           prompt: |
             You are working GitHub issue #${{ inputs.issue }} of ${{ github.repository }} as an
             unattended agent; nobody is watching. The task (the issue and the owner's comments)
@@ -161,11 +176,11 @@ jobs:
                and a "**Done when**" checklist, and the labels `agent-found` and one type (`bug`,
                `enhancement`, `chore`, `documentation`, `security`), plus the repo's `area:*`
                labels if it has them. Never add `agent`, `you` or `hold`: the owner decides
-               what gets worked. If the follow-up only changes files under `.github/workflows/`
-               (which agents can't push), start its body with the line
-               `Needs a local session: it only changes .github/workflows/.` so it isn't queued
-               for an agent. List each issue (or the open one that covers it) under
-               "Follow-ups" in the PR description.
+               what gets worked. If the follow-up changes files under `.github/workflows/`, start
+               its body with the line `Changes .github/workflows/.` so its agent may push them.
+               List each issue (or the open one that covers it) under "Follow-ups" in the PR
+               description.
+               ${{ steps.check.outputs.workflows == 'true' && 'This issue may change files under `.github/workflows/`, and you can push them. Change only what it asks for: no wider permissions, new triggers or new uses of a secret that it does not name. The owner reviews the PR before it merges.' || 'You can''t push files under `.github/workflows/` in this run, so leave them alone.' }}
             3. Check what you changed:
                ${{ inputs.checks }}
                Never weaken a check (skip a rule, delete a test) to pass.
@@ -224,18 +239,13 @@ jobs:
               continue
             fi
             kept=$((kept + 1))
-            for l in agent you hold; do
+            for l in agent you hold workflows; do
               if grep -qx "$l" <<<"$labels"; then gh issue edit "$n" -R "$R" --remove-label "$l"; fi
             done
             # Agent-found bugs and documentation go straight to the queue; features, security and decisions wait for
             # the owner's `agent` label. The queue accepts this label from the workflow.
-            # ...except one that only changes .github/workflows/, which agents can't push
             if grep -qxE 'bug|documentation' <<<"$labels" && ! grep -qx security <<<"$labels"; then
-              if gh issue view "$n" -R "$R" --json body --jq .body | grep -q '^Needs a local session'; then
-                echo "#$n only changes .github/workflows/: not queued"
-              else
-                gh issue edit "$n" -R "$R" --add-label agent
-              fi
+              gh issue edit "$n" -R "$R" --add-label agent
             fi
             if [ -n "$PROJECTS_TOKEN" ] && [ "$PROJECT_NUMBER" != 0 ]; then
               # A direct GraphQL add: `gh project item-add --owner` fails with "unknown owner type"
@@ -262,6 +272,7 @@ jobs:
         if: always() && steps.check.outcome == 'success'
         env:
           QUEUE: ${{ inputs.queue_workflow }}
+          WORKFLOWS: ${{ steps.check.outputs.workflows }}
         run: |
           set -euo pipefail
           # The newest open PR for this issue (an older, closed attempt may have left a branch)
@@ -273,6 +284,8 @@ jobs:
           branch=$(jq -r '.headRefName // empty' <<<"$found")
           if [ -n "$pr" ]; then
             gh pr edit "$pr" -R "$GITHUB_REPOSITORY" --add-label agent-pr # in case the agent left it off
+            # Lets revise push workflow files to this PR too
+            if [ "${WORKFLOWS:-}" = true ]; then gh pr edit "$pr" -R "$GITHUB_REPOSITORY" --add-label workflows; fi
             echo "PR #$pr on $branch"
           else
             # Stopped only for an unmerged dependency: add "Blocked by" to the issue and let the

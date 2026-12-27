@@ -12,6 +12,9 @@
 # `needs-owner`, for the owner to close). It never sees a Dependabot PR's body, which carries
 # upstream release notes.
 #
+# As in implement, the agent can push files under .github/workflows/ only on a PR whose
+# `workflows` label the owner or a workflow (implement) added.
+#
 # The caller runs on workflow_run (completed) of the review and CI workflows and on
 # workflow_dispatch with a `pr` input; see templates/callers/revise.yml. Checkout keeps no
 # credentials, so the agent's push uses the Claude app's token, which starts CI and the review.
@@ -161,6 +164,15 @@ jobs:
             gh pr comment "$number" -R "$R" --body "@$OWNER the review still asks for changes after $rounds revision rounds, so this PR needs you. Merge it, push a fix, close it, or add \`hold\`; for an agent PR the queue moves on after that."
             exit 0
           fi
+          # The `workflows` label counts only from the owner or a workflow, never from an agent
+          workflows=false
+          if has workflows && ! $dependabot; then
+            by=$(gh api "repos/$R/issues/$number/events" --paginate \
+              --jq '.[] | select(.event == "labeled" and .label.name == "workflows") | .actor.login' | tail -n 1)
+            if [ "$by" = "$OWNER" ] || [ "$by" = "github-actions[bot]" ]; then workflows=true
+            else echo "::warning::Ignoring the workflows label on PR #$number: added by ${by:-nobody known}"; fi
+          fi
+
           round=$(( rounds + 1 ))
           what="Addressing the review"
           $ci_trigger && what="Fixing the failed CI run"
@@ -172,6 +184,7 @@ jobs:
             echo "branch=$(jq -r .headRefName <<<"$pr")"
             echo "sha=$(jq -r .headRefOid <<<"$pr")"
             echo "round=$round"
+            echo "workflows=$workflows"
           } >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v7
@@ -240,6 +253,7 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Runs after review runs started by the workflow token or by the agent's own pushes
           allowed_bots: github-actions,claude,dependabot
+          additional_permissions: "${{ steps.decide.outputs.workflows == 'true' && 'workflows: write' || '' }}"
           prompt: |
             PR #${{ steps.decide.outputs.pr }} (branch `${{ steps.decide.outputs.branch }}`,
             checked out) needs changes: the automated review asked for them, or (for a
@@ -273,8 +287,10 @@ jobs:
               context, "Found while revising #${{ steps.decide.outputs.pr }}" and a
               "**Done when**" checklist, and the labels `agent-found` and one type (`bug`,
               `enhancement`, `chore`, `documentation`, `security`), plus the repo's `area:*`
-              labels if it has them. Never add `agent`, `you` or `hold`. Link the issue in
-              your reply.
+              labels if it has them. If it changes files under `.github/workflows/`, start its
+              body with the line `Changes .github/workflows/.`. Never add `agent`, `you` or
+              `hold`. Link the issue in your reply.
+            ${{ steps.decide.outputs.workflows == 'true' && 'This PR may change files under `.github/workflows/`, and you can push them. Add no wider permissions, new triggers or new uses of a secret that its issue does not name.' || 'You can''t push files under `.github/workflows/` in this run, so leave them alone.' }}
             Never weaken a check (skip a rule, delete a test, loosen CI) to satisfy a comment.
 
             Check what you changed:
@@ -320,7 +336,7 @@ jobs:
               continue
             fi
             kept=$((kept + 1))
-            for l in agent you hold; do
+            for l in agent you hold workflows; do
               if grep -qx "$l" <<<"$labels"; then gh issue edit "$n" -R "$R" --remove-label "$l"; fi
             done
             if grep -qxE 'bug|documentation' <<<"$labels" && ! grep -qx security <<<"$labels"; then

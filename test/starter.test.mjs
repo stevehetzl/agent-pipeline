@@ -1,12 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { add_overlay, bare_env, hand_over, left_out, parse_args } from '../bin/starter.mjs';
 import { first_files, read_app } from '../bin/new-project.mjs';
 import { bootstrap as run_bootstrap, folder } from './bootstrap.mjs';
 
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bootstrap = (t, app, args = [], more = {}) => run_bootstrap(t, ['--from', app, ...args], more);
 
 test('the starter checks its name and description', () => {
@@ -69,6 +72,23 @@ test('--from refuses .env files and symlinks, at any depth', t => {
     fs.symlinkSync(os.tmpdir(), path.join(dir, 'a', 'out'));
     assert.throws(() => read_app(dir), /a\/out is a symlink/);
     assert.throws(() => read_app(folder(t)), /no files/);
+});
+
+test("--from skips git's folder in any case, and what .gitignore leaves out", t => {
+    const dir = folder(t, {
+        'a.txt': 'a', '.gitignore': '.DS_Store\nnext-env.d.ts\n', '.DS_Store': '', 'sub/.DS_Store': '',
+        'next-env.d.ts': '', '.GIT/config': '[core]\n\tfsmonitor = touch /tmp/x\n'
+    });
+    assert.deepEqual(Object.keys(read_app(dir)).sort(), ['.gitignore', 'a.txt']);
+});
+
+test('both scripts run through a symlinked path', t => {
+    const link = path.join(folder(t), 'repo');
+    fs.symlinkSync(ROOT, link);
+    for (const s of ['starter', 'new-project']) {
+        const r = spawnSync('node', [path.join(link, 'bin', `${s}.mjs`), '--help'], { encoding: 'utf8' });
+        assert.match(r.stdout, /^Usage:/, s);
+    }
 });
 
 test("the pipeline's files win over the app's", () => {

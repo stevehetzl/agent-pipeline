@@ -5,7 +5,7 @@
 // writes it to <dir> only if all of that passes. `new-project.mjs --from <dir>` pushes it.
 //
 // It runs npm packages, so it needs no tokens and passes none on: every command gets a bare
-// environment and an empty home folder. No npm packages of its own.
+// environment and an empty home folder. In Actions, give its job no secrets. No npm packages of its own.
 //
 //   node bin/starter.mjs <dir> --name <name> [--description <text>]
 
@@ -53,7 +53,10 @@ export function parse_args(argv) {
     return o;
 }
 
-/** The only environment the app's commands get: nothing here can hold a token. */
+/**
+ * The only environment the app's commands get, so none is handed a token. It's not a sandbox: a
+ * hostile package could still look around the machine, so run this where there are no secrets.
+ */
 export function bare_env(home, env = process.env) {
     const out = { HOME: home, CI: '1', NEXT_TELEMETRY_DISABLED: '1' };
     for (const k of ['PATH', 'LANG', 'TMPDIR']) if (env[k]) out[k] = env[k];
@@ -141,7 +144,7 @@ function main() {
     }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {
     try {
         main();
     } catch (e) {

@@ -469,6 +469,31 @@ function ensure_board(o, owner, full) {
     );
 }
 
+/** The branch the setup PR comes from, in a repo that has commits. */
+const SETUP_BRANCH = 'agent-pipeline-setup';
+
+/**
+ * Whether an earlier run's setup PR or branch is still there. Then nothing is pushed: git would
+ * refuse a fresh commit on that branch, and forcing it could overwrite someone's work.
+ */
+function setup_pending(full) {
+    const prs = gh_json([
+        'pr', 'list', '-R', full, '--head', SETUP_BRANCH, '--state', 'open', '--json', 'url,isCrossRepository'
+    ]);
+    const pr = prs.find(p => !p.isCrossRepository); // a fork's branch can have the same name
+    if (pr) {
+        ok(`the setup PR is open: ${pr.url} (nothing pushed; a run after the merge adds what it lacks)`);
+        manual.push(`Review and merge the setup PR: ${pr.url}`);
+        return true;
+    }
+    if (gh(['api', `repos/${full}/git/ref/heads/${SETUP_BRANCH}`], { allow_fail: true }) === null) return false;
+    console.log(`  ! the branch ${SETUP_BRANCH} exists without an open PR; left alone`);
+    manual.push(
+        `Add the setup files: the branch \`${SETUP_BRANCH}\` was there without an open PR, so nothing was pushed. Open a PR from it, or delete it and run the bootstrap again: https://github.com/${full}/tree/${SETUP_BRANCH}`
+    );
+    return true;
+}
+
 function ensure_files(o, owner, full, default_branch) {
     step('Files (callers, AGENTS.md, CLAUDE.md, Dependabot)');
     let files = {};
@@ -513,13 +538,14 @@ function ensure_files(o, owner, full, default_branch) {
         );
     });
     if (!missing.length) return ok('all present (existing files are never overwritten)');
+    if (default_branch && setup_pending(full)) return;
     for (const p of missing) did(p);
     if (dry) return;
 
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'new-project-'));
     run('gh', ['repo', 'clone', full, tmp, '--', '-q']);
     const empty = !default_branch;
-    const work = empty ? branch : 'agent-pipeline-setup';
+    const work = empty ? branch : SETUP_BRANCH;
     run('git', ['switch', '-q', '-c', work], { cwd: tmp, allow_fail: true }) ??
         run('git', ['switch', '-q', work], { cwd: tmp });
     for (const p of missing) {

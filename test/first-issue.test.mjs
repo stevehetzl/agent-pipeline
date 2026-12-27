@@ -44,6 +44,14 @@ test('an app GitHub refuses, or one without an id, stays a step for a person', t
     }
 });
 
+test('an app that turns out to have access already is not left to a person', t => {
+    const r = bootstrap(t, ['--app-installation', 'claude=12'], {
+        REFUSE: 'user/installations', REFUSED: '304'
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(call(r, 'issue create').stdin, /Claude GitHub app/);
+});
+
 test('topics that could not be read are never replaced', t => {
     const r = bootstrap(t, [], { REFUSE: 'repos/o/app/topics' });
     assert.equal(r.status, 0, r.stderr);

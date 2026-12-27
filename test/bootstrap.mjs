@@ -18,16 +18,16 @@ export function folder(t, files = {}) {
 }
 
 // Logs every call with what it got on stdin, as one JSON line. TOPICS, ISSUE, APP_REPOS and
-// REFUSE (part of a call that fails) set what GitHub answers.
+// REFUSE (part of a call that fails, with the status REFUSED) set what GitHub answers.
 const GH = `#!/usr/bin/env node
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const a = process.argv.slice(2), what = a.slice(0, 2).join(' '), call = a.join(' ');
-const { BARE, HAS_COMMITS, GH_LOG, NO_REPO, TOPICS, ISSUE, APP_REPOS, REFUSE } = process.env;
+const { BARE, HAS_COMMITS, GH_LOG, NO_REPO, TOPICS, ISSUE, APP_REPOS, REFUSE, REFUSED } = process.env;
 const out = v => console.log(typeof v === 'string' ? v : JSON.stringify(v));
 const stdin = a.includes('-') ? fs.readFileSync(0, 'utf8') : '';
 fs.appendFileSync(GH_LOG, JSON.stringify({ call, stdin }) + '\\n');
-if (REFUSE && call.includes(REFUSE)) { console.error('HTTP 403'); process.exit(1); }
+if (REFUSE && call.includes(REFUSE)) { console.error('gh: HTTP ' + (REFUSED || 403)); process.exit(1); }
 if (what === 'repo view') {
   if (NO_REPO) process.exit(1);
   out({ name: 'app', visibility: 'PUBLIC', defaultBranchRef: { name: HAS_COMMITS ? 'main' : '' } });

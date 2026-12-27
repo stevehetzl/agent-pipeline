@@ -113,7 +113,7 @@ function fail(msg) {
 
 // ---- helpers
 
-function run(cmd, args, { input, cwd, allow_fail = false } = {}) {
+function run(cmd, args, { input, cwd, allow_fail = false, fine } = {}) {
     try {
         return execFileSync(cmd, args, {
             encoding: 'utf8',
@@ -122,6 +122,7 @@ function run(cmd, args, { input, cwd, allow_fail = false } = {}) {
             stdio: ['pipe', 'pipe', 'pipe']
         }).trim();
     } catch (e) {
+        if (fine?.test(e.stderr)) return ''; // an error that says it's done already
         if (allow_fail) return null;
         const err = (e.stderr || e.message || '').toString().trim();
         fail(
@@ -384,7 +385,8 @@ function ensure_apps(o, full) {
         if (dry) continue;
         const repo_id = gh(['api', `repos/${full}`, '--jq', '.id']);
         const put = gh(['api', '-X', 'PUT', `user/installations/${id}/repositories/${repo_id}`], {
-            allow_fail: true
+            allow_fail: true,
+            fine: /HTTP 304/ // it had access; some tokens may add a repo but not list them
         });
         if (put === null) {
             console.log('  ! GitHub refused, left to a person');

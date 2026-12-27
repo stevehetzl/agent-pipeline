@@ -18,7 +18,7 @@ concurrency and its settings (`with:`); copy them from [`templates/callers/`](te
 
 | Workflow       | What it does                                                                               | Caller runs on                                     |
 | -------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------- |
-| `agent-queue`  | Starts `implement` on the next `agent` issue, in board order, one at a time; waits on `Blocked by #N`; `Needs a local session` → `you` | issue labelled or closed, `agent-stuck`/`you` removed, agent PR closed/labelled, schedule |
+| `agent-queue`  | Starts `implement` on the next `agent` issue, in board order, one at a time; waits on `Blocked by #N`; `Changes .github/workflows/` → `workflows`; `Needs a local session` → `you` | issue labelled or closed, `agent-stuck`/`you` removed, agent PR closed/labelled, schedule |
 | `implement`    | The agent works one issue: branch, change, checks, PR labelled `agent-pr`                  | dispatch (`issue`), from the queue                 |
 | `review`       | Claude reviews each PR (inline comments, the issue's "Done when"), labels the verdict      | pull_request                                       |
 | `automerge`    | Merges a PR when CI passed and the review said `review-ok`; parks held paths `needs-owner` | workflow_run of CI and Review, push, dispatch      |
@@ -39,6 +39,14 @@ queued. The queue accepts an `agent` label added by the workflow only on a `tria
 caller is in [`templates/optional/`](templates/optional); the bootstrap adds it with
 `--triage-label <label>`.
 
+**Workflow files.** An agent can push `.github/workflows/` only for an issue labelled
+`workflows`, and only when the owner or the queue added the label: that run alone asks for a
+token with the permission, and so does `revise` on its PR. The queue adds it to an issue whose
+body has a line starting `Changes .github/workflows/`, which includes the bugs and documentation
+issues agents file themselves, but not one that only `triage` queued. Keep `.github/` in
+`held_paths` so the PR waits for the owner. That holds the merge, not the branch: a changed
+workflow can run from the branch, with the repo's secrets, as soon as it's pushed.
+
 Each workflow's inputs are documented at the top of its file. The repo-specific ones are mostly
 plain words for the agent: `checks` (how to install and check the repo), `never` (what it must
 never do there), `focus` (what the review should look for), `held_paths` (what a person must
@@ -49,8 +57,8 @@ merge).
 - the [Claude GitHub app](https://github.com/apps/claude) installed on it, and the
   `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`); optionally `PROJECTS_TOKEN`, a
   classic token with the `project` scope, to work issues in board order;
-- the labels `agent`, `agent-pr`, `agent-stuck`, `agent-found`, `agent-fix`, `no-resolve`, `review-ok`,
-  `review-changes`, `needs-owner`, `hold`, `you`, `dependencies`, `security`, `triaged`, and
+- the labels `agent`, `agent-pr`, `agent-stuck`, `agent-found`, `agent-fix`, `workflows`, `no-resolve`,
+  `review-ok`, `review-changes`, `needs-owner`, `hold`, `you`, `dependencies`, `security`, `triaged`, and
   the types `bug`, `enhancement`, `chore`, `documentation`;
 - "Allow auto-merge" and "Automatically delete head branches", and a ruleset on the default
   branch that requires a PR with CI passing;

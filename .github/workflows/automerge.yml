@@ -142,7 +142,12 @@ jobs:
             echo "PR #$number targets $base and isn't a repair fix PR: left for a person"; exit 0
           fi
           if has_label hold; then echo "PR #$number is on hold"; exit 0; fi
-          if ! has_label review-ok; then echo "PR #$number has no review-ok label (yet)"; exit 0; fi
+          if ! has_label review-ok; then
+            echo "PR #$number has no review-ok label (yet)"
+            # The review parks a PR it can't review (one that changes the review's own workflow)
+            if has_label needs-owner; then next_in_queue; fi
+            exit 0
+          fi
 
           # The review clears its label when it starts, so a successful review run on this
           # commit plus the label means the verdict is for this commit

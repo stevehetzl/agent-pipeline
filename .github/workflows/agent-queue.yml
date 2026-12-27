@@ -12,8 +12,11 @@
 #
 # An issue waits, without being marked stuck, while an issue named in a line of its body like
 # `Blocked by #5` (or `Blocked by owner/repo#5, #7`) is open; an issue closing wakes the queue.
-# An issue whose body has a line starting `Needs a local session` (work in .github/workflows/, which
-# agents can't push) gets `you` instead of an agent.
+# An issue whose body has a line starting `Changes .github/workflows/` gets the `workflows` label
+# as it starts, which lets implement (and revise, on its PR) push workflow files; the owner can
+# also add the label by hand. Not one that only the triage workflow queued: its text comes from
+# outside, so it gets `you`. So does an issue with a line starting `Needs a local session`, unless
+# that line says it only changes .github/workflows/ (the older way to write the first line).
 # GitHub's filtered issue list can be stale, so each candidate is read directly before it starts
 # and issues labelled in the last 7 days are added from the issue events.
 #
@@ -253,10 +256,21 @@ jobs:
                 echo "#$n: agent label not added by $OWNER, skipped"; continue
               fi
             fi
-            # Agents can't push .github/workflows/: hand it to the owner without spending a run on it
-            if jq -r '.body // ""' <<<"$info" | grep -q '^Needs a local session'; then
+            # A workflow change: the `workflows` label, added here and never by an agent, is what
+            # gives the run a token that can push .github/workflows/
+            body=$(jq -r '.body // ""' <<<"$info")
+            if grep -qE '^(Changes|Needs a local session: it only changes) `?\.github/workflows/' <<<"$body"; then
+              if [ "$by" != "$OWNER" ] && has "$info" triaged; then
+                gh issue edit "$n" -R "$R" --add-label you
+                gh issue comment "$n" -R "$R" --body "@$OWNER this issue changes \`.github/workflows/\` and came from a machine-filed report, so it needs your go-ahead. To let an agent do it, take off \`agent\` and add it again yourself, then remove \`you\`."
+                echo "#$n: a triaged workflow change, labelled you"; continue
+              fi
+              gh label create workflows -R "$R" --color d4c5f9 \
+                --description "The agent may change .github/workflows/ (added by the owner or the queue)" 2>/dev/null || true
+              gh issue edit "$n" -R "$R" --add-label workflows
+            elif grep -q '^Needs a local session' <<<"$body"; then
               gh issue edit "$n" -R "$R" --add-label you
-              gh issue comment "$n" -R "$R" --body "@$OWNER this issue says it needs a local session (agents can't push \`.github/workflows/\`), so the queue skips it. To have an agent try anyway, take that line out of the issue and remove \`you\`."
+              gh issue comment "$n" -R "$R" --body "@$OWNER this issue says it needs a local session, so the queue skips it. To have an agent try anyway, take that line out of the issue and remove \`you\`."
               echo "#$n: needs a local session, labelled you"; continue
             fi
             gh workflow run "$IMPLEMENT" -R "$R" --ref "$DEFAULT_BRANCH" -f issue="$n"

@@ -78,6 +78,7 @@ test('the labels cover what the workflows use', () => {
         'agent-stuck',
         'agent-found',
         'agent-fix',
+        'workflows',
         'review-ok',
         'review-changes',
         'needs-owner',

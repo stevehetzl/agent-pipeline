@@ -85,9 +85,12 @@ It makes or adopts the repo, sets auto-merge and branch deletion, creates the la
 makes a board and links it, adds the callers (from `templates/callers/`, filled with your
 settings), a starter `AGENTS.md`, `CLAUDE.md` and Dependabot config (pushed to a new repo, in a
 PR for an existing one), creates the default branch's ruleset, sets the secrets from the
-`KEY=VALUE` file without printing them, and registers the repo in agent-console. Then it lists
-the steps only a person can do: install the Claude GitHub app on the repo, turn on the board's
-auto-add, a host for a frontend. `--help` lists every option. On GitHub Free a private repo gets
+`KEY=VALUE` file without printing them, gives the repo the topic `agent-pipeline`, and registers it
+in agent-console. With `--app-installation claude=<id>` it also gives the Claude GitHub app access
+(repeatable, for other apps). Then it lists the steps only a person can do (the board's auto-add, a
+host for a frontend, an app GitHub wouldn't let it add) and files them as the repo's first issue,
+"Finish setting up my-app", labelled `you`; a later run finds that issue, open or closed, and
+never files another. `--summary <file>` writes the URLs and those steps as JSON. `--help` lists every option. On GitHub Free a private repo gets
 no auto-merge and no ruleset; the script says so.
 
 **With an app in it.** The agents need something to build on, and auto-merge waits for a CI

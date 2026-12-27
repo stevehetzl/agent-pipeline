@@ -47,12 +47,17 @@ step checks first and never overwrites an existing file.
 - `--secrets-file` is a `KEY=VALUE` file holding `CLAUDE_CODE_OAUTH_TOKEN` (and optionally
   `PROJECTS_TOKEN`) that the owner keeps out of every repo. The script hands the values to
   `gh secret set` without printing them. Never read, print or copy the values yourself.
+- `--app-installation claude=<id>` gives the Claude GitHub app access to the repo (repeatable, e.g.
+  `vercel=<id>`). The id is the number in the address of the app's Configure page under
+  https://github.com/settings/installations. If GitHub refuses, it stays a manual step.
+- `--summary <file>` writes the repo, board and first issue's URLs and the manual steps as JSON.
 - An existing repo gets a PR with the missing files ("Set up the agent pipeline"), not a push.
 
 ## 3. Walk the owner through the manual steps
 
-The script ends with a numbered list of steps no API can do (install the Claude GitHub app on the
-repo, the board's auto-add, the token if it wasn't in a secrets file, a host for a frontend).
+The script ends with a numbered list of steps it couldn't do, also filed as the repo's first issue
+("Finish setting up <name>", labelled `you`; tick them there): the Claude GitHub app's access
+(without `--app-installation`), the board's auto-add, the token if it wasn't in a secrets file, a host for a frontend.
 Give the owner **one step at a time**, with the exact link and clicks, and wait for each.
 
 If you can drive a browser and the owner asks you to, you may do the clicks yourself: the

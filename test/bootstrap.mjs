@@ -17,13 +17,14 @@ export function folder(t, files = {}) {
     return dir;
 }
 
-// Logs every call with what it got on stdin, as one JSON line. TOPICS, ISSUE, APP_REPOS and
-// REFUSE (part of a call that fails, with the status REFUSED) set what GitHub answers.
+// Logs every call with what it got on stdin, as one JSON line. TOPICS, ISSUE, APP_REPOS,
+// SETUP_PRS (the open PRs from the setup branch) and REFUSE (part of a call that fails, with the
+// status REFUSED) set what GitHub answers; SETUP_BRANCH seeds an earlier run's branch.
 const GH = `#!/usr/bin/env node
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const a = process.argv.slice(2), what = a.slice(0, 2).join(' '), call = a.join(' ');
-const { BARE, HAS_COMMITS, GH_LOG, NO_REPO, TOPICS, ISSUE, APP_REPOS, REFUSE, REFUSED } = process.env;
+const { BARE, HAS_COMMITS, GH_LOG, NO_REPO, TOPICS, ISSUE, APP_REPOS, SETUP_PRS, REFUSE, REFUSED } = process.env;
 const out = v => console.log(typeof v === 'string' ? v : JSON.stringify(v));
 const stdin = a.includes('-') ? fs.readFileSync(0, 'utf8') : '';
 fs.appendFileSync(GH_LOG, JSON.stringify({ call, stdin }) + '\\n');
@@ -34,11 +35,16 @@ if (what === 'repo view') {
 }
 else if (what === 'repo clone') execFileSync('git', ['clone', '-q', BARE, a[3]]);
 else if (what === 'project list') out({ projects: [{ title: 'app', number: 7 }] });
+else if (what === 'pr list') out(JSON.parse(SETUP_PRS || '[]'));
 else if (what === 'pr create') out('https://example.test/pr/1');
 else if (what === 'issue create') out('https://example.test/issues/1');
 else if (what === 'label list' || what === 'secret list') out([]);
 else if (a[0] !== 'api') {}
 else if (call.includes('/contents/')) process.exit(1);
+else if (call.includes('/git/ref/')) {
+  try { out(execFileSync('git', ['-C', BARE, 'rev-parse', '--verify', '-q', 'refs/' + a[1].split('/git/ref/')[1]], { encoding: 'utf8' }).trim()); }
+  catch { process.exit(1); }
+}
 else if (call.includes('user/installations/')) { if (!call.includes('PUT') && APP_REPOS) out(APP_REPOS); }
 else if (call.endsWith('/topics')) out({ names: JSON.parse(TOPICS || '[]') });
 else if (call.startsWith('api user --jq')) out('o');
@@ -69,6 +75,11 @@ export function bootstrap(t, args = [], more = {}) {
         git('-C', seed, 'switch', '-q', '-c', 'main');
         git('-C', seed, 'commit', '-q', '--allow-empty', '-m', 'first');
         git('-C', seed, 'push', '-q', 'origin', 'main');
+        if (more.SETUP_BRANCH) {
+            git('-C', seed, 'switch', '-q', '-c', 'agent-pipeline-setup');
+            git('-C', seed, 'commit', '-q', '--allow-empty', '-m', 'an earlier run');
+            git('-C', seed, 'push', '-q', 'origin', 'agent-pipeline-setup');
+        }
     }
     const file = path.join(dir, 'summary.json');
     const r = spawnSync(

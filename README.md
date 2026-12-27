@@ -106,6 +106,14 @@ node bin/new-project.mjs my-app --from /tmp/my-app --node-file .nvmrc --required
   --description 'What it does' --secrets-file ~/secrets/agents.env --dry-run
 ```
 
+**With a live site.** `--vercel --vercel-team <slug>` makes a Vercel project named after the repo,
+linked to it, deploys the default branch to production, waits until the address answers, and makes
+it the repo's homepage. The token comes from the `VERCEL_TOKEN` environment variable, and the Vercel
+GitHub app needs access to the repo (`--app-installation vercel=<id>`). A project of that name linked
+to another repo is left alone. When Vercel refuses or the deploy fails, the other steps still
+finish, hosting becomes a step for a person, and the script exits with an error. It sets no
+environment variables and no custom domain.
+
 The starter runs npm packages, so it needs no tokens and passes none of your environment on.
 `--from` refuses `.env*` files and symlinks, and changes no app files in a repo with commits.
 

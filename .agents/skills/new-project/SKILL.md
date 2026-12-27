@@ -50,7 +50,11 @@ step checks first and never overwrites an existing file.
 - `--app-installation claude=<id>` gives the Claude GitHub app access to the repo (repeatable, e.g.
   `vercel=<id>`). The id is the number in the address of the app's Configure page under
   https://github.com/settings/installations. If GitHub refuses, it stays a manual step.
-- `--summary <file>` writes the repo, board and first issue's URLs and the manual steps as JSON.
+- `--vercel --vercel-team <slug>` makes the Vercel project and its first production deployment. The
+  owner puts the token in `VERCEL_TOKEN` themselves; never read or print it. The Vercel app needs
+  access as well (`--app-installation vercel=<id>`). If it fails, the script says why, leaves the
+  step to a person and exits with an error; run it again once that's fixed.
+- `--summary <file>` writes the repo, board, first issue and production URLs and the manual steps as JSON.
 - An existing repo gets a PR with the missing files ("Set up the agent pipeline"), not a push.
 
 ## 3. Walk the owner through the manual steps

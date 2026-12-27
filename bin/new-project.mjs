@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensure_vercel } from './vercel.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -48,8 +49,12 @@ const HELP = `Usage: node bin/new-project.mjs <name> [options]
                            The id is the number in the address of the app's Configure page,
                            https://github.com/settings/installations. If GitHub refuses, it
                            stays a step for a person
-  --summary <file>         Write the repo, board and first issue's URLs and the manual steps to
-                           this file as JSON, also when the run fails or is a dry run
+  --vercel                 Make a Vercel project for the repo (Next.js), linked to it, and deploy its
+                           default branch to production. The token is read from VERCEL_TOKEN.
+                           The Vercel app needs access too: --app-installation vercel=<id>
+  --vercel-team <slug>     The Vercel team to make it in (needed with --vercel)
+  --summary <file>         Write the repo, board, first issue and production URLs and the manual
+                           steps to this file as JSON, also when the run fails or is a dry run
   --triage-label <label>   Add the triage workflow for issues with this label (e.g. error-report)
   --dry-run                Read only: say what would be done
   --help`;
@@ -84,6 +89,8 @@ function parse_args(argv) {
         else if (a === '--from') o.from = val();
         else if (a === '--ref') o.ref = val();
         else if (a === '--summary') o.summary = val();
+        else if (a === '--vercel') o.vercel = true;
+        else if (a === '--vercel-team') o.vercel_team = val();
         else if (a === '--app-installation') {
             const m = /^([a-z][a-z0-9-]*)=(\d+)$/.exec(val());
             if (!m) fail('--app-installation needs <name>=<id>, e.g. claude=123');
@@ -258,7 +265,7 @@ export function first_issue(name, full, steps) {
 const manual = [];
 let dry = false;
 // What --summary writes; filled in as the steps run, so a failed run says how far it got
-const summary = { repo: null, board: null, first_issue: null };
+const summary = { repo: null, board: null, first_issue: null, production: null };
 
 export function summary_json(s, steps, { dry_run, ok }) {
     return `${JSON.stringify({ ok, dry_run, ...s, manual_steps: steps }, null, 2)}\n`;
@@ -659,6 +666,29 @@ function ensure_evals(o, full) {
     );
 }
 
+async function ensure_hosting(o, full, branch) {
+    if (!o.vercel) return manual.push(HOSTING);
+    step('Vercel');
+    const repo = gh_json(['api', `repos/${full}`], { allow_fail: true });
+    try {
+        summary.production = await ensure_vercel({
+            token: o.vercel_token, team: o.vercel_team, name: o.name, full, repo_id: repo?.id,
+            branch, dry, did, ok
+        });
+    } catch (e) {
+        console.log(`  ! ${e.message}`);
+        console.log(`    ${e.link || ''}`);
+        manual.push(
+            `Finish hosting ${full} in Vercel (the bootstrap couldn't): ${e.link || 'https://vercel.com/new'}. Then run the bootstrap again to check it.`
+        );
+        process.exitCode = 1;
+        return;
+    }
+    if (!summary.production || repo?.homepage) return;
+    did(`set the repo's homepage to ${summary.production}`);
+    if (!dry) gh(['api', '-X', 'PATCH', `repos/${full}`, '-f', `homepage=${summary.production}`]);
+}
+
 function ensure_first_issue(o, owner, full) {
     step('First issue');
     const found = gh(
@@ -687,7 +717,10 @@ function ensure_first_issue(o, owner, full) {
 
 // ---- main
 
-function main() {
+async function main() {
+    // Taken out of the environment, so no command this runs can see it
+    const vercel_token = process.env.VERCEL_TOKEN;
+    delete process.env.VERCEL_TOKEN;
     const o = parse_args(process.argv.slice(2));
     if (o.help || !o.name) {
         console.log(HELP);
@@ -712,6 +745,11 @@ function main() {
             fail(e.message);
         }
     }
+    if (o.vercel) {
+        if (!vercel_token) fail('--vercel needs a token in VERCEL_TOKEN');
+        if (!o.vercel_team) fail('--vercel needs --vercel-team <slug>');
+        o.vercel_token = vercel_token;
+    }
     if (o.secrets_file && !fs.existsSync(o.secrets_file)) fail(`No such file: ${o.secrets_file}`);
 
     const owner = o.owner || gh(['api', 'user', '--jq', '.login']);
@@ -733,7 +771,7 @@ function main() {
         ensure_topic(full);
         ensure_apps(o, full);
         ensure_files(o, owner, full, null);
-        manual.push(HOSTING);
+        await ensure_hosting(o, full, 'main');
         ensure_first_issue(o, owner, full);
         console.log('\n(The rest needs the repo; a real run makes it first.)');
     } else {
@@ -746,7 +784,7 @@ function main() {
         ensure_ruleset(o, full);
         ensure_secrets(o, full);
         ensure_evals(o, full);
-        manual.push(HOSTING);
+        await ensure_hosting(o, full, default_branch || 'main');
         ensure_first_issue(o, owner, full);
     }
 
@@ -754,4 +792,4 @@ function main() {
     manual.forEach((m, i) => console.log(`  ${i + 1}. ${m}`));
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) await main();

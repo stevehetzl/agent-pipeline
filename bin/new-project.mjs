@@ -36,6 +36,9 @@ const HELP = `Usage: node bin/new-project.mjs <name> [options]
   --ci-file <stem>         The CI workflow's file name without .yml, for agent-console (default: ci)
   --required-check <name>  A CI job the default branch's ruleset requires (repeatable)
   --npm-projects <text>    The npm projects the monthly update agent updates (default: the root)
+  --from <dir>             Start an empty repo with the app in this folder (bin/starter.mjs makes
+                           one), in the same first commit as the pipeline's files. A repo
+                           that has commits keeps its files as they are
   --ref <tag>              The agent-pipeline tag the callers pin (default: v1)
   --secrets-file <path>    KEY=VALUE file with CLAUDE_CODE_OAUTH_TOKEN (and PROJECTS_TOKEN)
   --evals <dir>            An agent-console checkout to register the repo in (default:
@@ -71,6 +74,7 @@ function parse_args(argv) {
         else if (a === '--ci-file') o.ci_file = val();
         else if (a === '--required-check') o.required_checks.push(val());
         else if (a === '--npm-projects') o.npm_projects = val();
+        else if (a === '--from') o.from = val();
         else if (a === '--ref') o.ref = val();
         else if (a === '--secrets-file') o.secrets_file = val();
         else if (a === '--evals') o.evals = val();
@@ -178,6 +182,52 @@ export function parse_env(text) {
         out[m[1]] = v;
     }
     return out;
+}
+
+/**
+ * The app in a folder (`--from`), as { path: contents }. Installed packages, build output,
+ * git's own folder and what its .gitignore leaves out are skipped. Refuses .env files (the repo may be public) and symlinks (they
+ * could bring in files from outside the folder), before anything is made.
+ */
+export function read_app(dir) {
+    const files = {};
+    const walk = rel => {
+        for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+            const p = rel ? `${rel}/${e.name}` : e.name;
+            if (e.isSymbolicLink()) throw new Error(`--from: ${p} is a symlink`);
+            if (/^\.env/i.test(e.name)) throw new Error(`--from: ${p} may hold secrets`);
+            // Any case: on a Mac's disk .GIT is .git, and its config can run commands
+            if (['node_modules', '.next', '.git'].includes(e.name.toLowerCase())) continue;
+            if (e.isDirectory()) walk(p);
+            else if (e.isFile()) files[p] = fs.readFileSync(path.join(dir, p));
+            else throw new Error(`--from: ${p} isn't a regular file`);
+        }
+    };
+    walk('');
+    for (const p of ignored(dir, Object.keys(files))) delete files[p];
+    if (!Object.keys(files).length) throw new Error(`--from: no files in ${dir}`);
+    return files;
+}
+
+/** Which of a folder's files its .gitignore leaves out (`git add` would refuse them). */
+function ignored(dir, paths) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'new-project-'));
+    try {
+        run('git', ['init', '-q', tmp]);
+        const out = run(
+            'git',
+            ['--git-dir', path.join(tmp, '.git'), '--work-tree', '.', 'check-ignore', '--stdin', '-z'],
+            { cwd: dir, input: paths.join('\0'), allow_fail: true } // it exits 1 when none is
+        );
+        return (out || '').split('\0').filter(Boolean);
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
+}
+
+/** The first commit's files: the pipeline's win over the app's (AGENTS.md, CLAUDE.md, callers). */
+export function first_files(app, pipeline) {
+    return { ...app, ...pipeline };
 }
 
 // ---- the steps
@@ -310,7 +360,7 @@ function ensure_board(o, owner, full) {
 
 function ensure_files(o, owner, full, default_branch) {
     step('Files (callers, AGENTS.md, CLAUDE.md, Dependabot)');
-    const files = {};
+    let files = {};
     const tdir = path.join(ROOT, 'templates', 'callers');
     for (const f of fs.readdirSync(tdir)) {
         files[`.github/workflows/${f}`] = fill_template(
@@ -338,6 +388,9 @@ function ensure_files(o, owner, full, default_branch) {
         path.join(ROOT, 'templates', 'dependabot.yml'),
         'utf8'
     );
+
+    if (o.app && default_branch) ok('the repo has commits: no app files changed (--from)');
+    if (o.app && !default_branch) files = first_files(o.app, files);
 
     const branch = default_branch || 'main';
     const missing = Object.keys(files).filter(p => {
@@ -535,6 +588,14 @@ function main() {
     o.ci_file ||= 'ci';
     o.ref ||= 'v1';
     o.npm_projects ||= '`.` (the repo root)';
+    if (o.from) {
+        if (!fs.existsSync(o.from) || !fs.statSync(o.from).isDirectory()) fail(`No such folder: ${o.from}`);
+        try {
+            o.app = read_app(o.from);
+        } catch (e) {
+            fail(e.message);
+        }
+    }
     if (o.secrets_file && !fs.existsSync(o.secrets_file)) fail(`No such file: ${o.secrets_file}`);
 
     const owner = o.owner || gh(['api', 'user', '--jq', '.login']);
@@ -547,6 +608,7 @@ function main() {
         !default_branch &&
         !gh_json(['repo', 'view', full, '--json', 'name'], { allow_fail: true })
     ) {
+        ensure_files(o, owner, full, null);
         console.log('\n(The rest needs the repo; a real run makes it first.)');
     } else {
         ensure_settings(full);
@@ -568,4 +630,4 @@ function main() {
     manual.forEach((m, i) => console.log(`  ${i + 1}. ${m}`));
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) main();

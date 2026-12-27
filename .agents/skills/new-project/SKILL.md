@@ -37,6 +37,13 @@ node bin/new-project.mjs <name> --node 22 --checks "<the commands>" \
 Show the owner the dry run's plan. Then run it without `--dry-run`. It's safe to run again: every
 step checks first and never overwrites an existing file.
 
+- **A new Next.js app:** make it first, then add `--from` to the command above. Only an empty repo
+  gets the app; one with commits keeps its files.
+
+  ```sh
+  node bin/starter.mjs <new folder> --name <name> --description "<one line>"
+  node bin/new-project.mjs <name> --from <that folder> --node-file .nvmrc --required-check check …
+  ```
 - `--secrets-file` is a `KEY=VALUE` file holding `CLAUDE_CODE_OAUTH_TOKEN` (and optionally
   `PROJECTS_TOKEN`) that the owner keeps out of every repo. The script hands the values to
   `gh secret set` without printing them. Never read, print or copy the values yourself.

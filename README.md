@@ -90,6 +90,22 @@ the steps only a person can do: install the Claude GitHub app on the repo, turn 
 auto-add, a host for a frontend. `--help` lists every option. On GitHub Free a private repo gets
 no auto-merge and no ruleset; the script says so.
 
+**With an app in it.** The agents need something to build on, and auto-merge waits for a CI
+workflow. `bin/starter.mjs` makes a Next.js app (App Router, TypeScript, npm, ESLint) from the
+current `create-next-app` plus [`templates/starters/nextjs/`](templates/starters/nextjs): CI with
+one job, `check`, an `.nvmrc`, a test and a plain home page. It writes the app only once its
+lint, test and build pass. `--from` then pushes it to an **empty** repo, in the same first commit
+as the pipeline's files (whose `AGENTS.md` and `CLAUDE.md` win):
+
+```sh
+node bin/starter.mjs /tmp/my-app --name my-app --description 'What it does'
+node bin/new-project.mjs my-app --from /tmp/my-app --node-file .nvmrc --required-check check \
+  --description 'What it does' --secrets-file ~/secrets/agents.env --dry-run
+```
+
+The starter runs npm packages, so it needs no tokens and passes none of your environment on.
+`--from` refuses `.env*` files and symlinks, and changes no app files in a repo with commits.
+
 For an agent (any harness), `.agents/skills/new-project/SKILL.md` is the playbook: what to ask
 the owner, how to run the script, and how to walk the owner through the manual steps.
 

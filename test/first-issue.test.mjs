@@ -4,6 +4,9 @@ import path from 'node:path';
 import { FIRST_ISSUE, add_topic, first_issue } from '../bin/new-project.mjs';
 import { bootstrap, folder, writes } from './bootstrap.mjs';
 
+const filed = (login, more) => ({
+    html_url: `https://example.test/issues/${login}`, user: { login }, body: `x ${FIRST_ISSUE}`, ...more
+});
 const call = (r, text) => r.calls().find(c => c.call.includes(text));
 
 test('the topic is added to the ones there, once', () => {
@@ -61,14 +64,21 @@ test('topics that could not be read are never replaced', t => {
 test('a second run finds the access, the topic and the issue, and files nothing', t => {
     const r = bootstrap(t, ['--app-installation', 'claude=12'], {
         HAS_COMMITS: '1', TOPICS: '["agent-pipeline"]', APP_REPOS: 'o/other\no/app',
-        ISSUE: 'https://example.test/issues/9'
+        ISSUE: JSON.stringify([filed('stranger'), filed('o', { pull_request: {} }), filed('o')])
     });
     assert.equal(r.status, 0, r.stderr);
-    assert.ok(call(r, '/issues?state=all').call.includes(FIRST_ISSUE));
     for (const w of ['issue create', 'PUT user/installations', 'PUT repos/o/app/topics']) {
         assert.equal(call(r, w), undefined, w);
     }
-    assert.equal(r.summary().first_issue, 'https://example.test/issues/9');
+    assert.equal(r.summary().first_issue, 'https://example.test/issues/o');
+});
+
+test("a stranger's issue or a PR with the marker doesn't count as the first issue", t => {
+    const r = bootstrap(t, [], {
+        ISSUE: JSON.stringify([filed('stranger'), filed('o', { pull_request: {} }), { ...filed('o'), body: null }])
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(call(r, 'issue create'));
 });
 
 test('the summary has the links and the steps, and no secret', t => {

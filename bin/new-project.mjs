@@ -711,9 +711,11 @@ async function ensure_hosting(o, full, branch) {
 
 function ensure_first_issue(o, owner, full) {
     step('First issue');
+    // Only an issue this account filed: anyone can put the marker in theirs on a public repo
+    const me = gh(['api', 'user', '--jq', '.login']);
     const found = gh(
         ['api', '--paginate', `repos/${full}/issues?state=all&per_page=100`, '--jq',
-            `.[] | select((.body // "") | contains("${FIRST_ISSUE}")) | .html_url`],
+            `.[] | select((.pull_request | not) and .user.login == "${me}") | select((.body // "") | contains("${FIRST_ISSUE}")) | .html_url`],
         { allow_fail: dry }
     )?.split('\n')[0];
     if (found) {

@@ -41,7 +41,12 @@ else if (a[0] !== 'api') {}
 else if (call.includes('/contents/')) process.exit(1);
 else if (call.includes('user/installations/')) { if (!call.includes('PUT') && APP_REPOS) out(APP_REPOS); }
 else if (call.endsWith('/topics')) out({ names: JSON.parse(TOPICS || '[]') });
-else if (call.includes('/issues?')) { if (ISSUE) out(ISSUE); }
+else if (call.startsWith('api user --jq')) out('o');
+else if (call.includes('/issues?')) {
+  const issues = ISSUE ? JSON.parse(ISSUE) : [];
+  const r = require('child_process').spawnSync('jq', ['-r', a[a.indexOf('--jq') + 1]], { input: JSON.stringify(issues), encoding: 'utf8' });
+  process.stdout.write(r.stdout); process.stderr.write(r.stderr); process.exitCode = r.status;
+}
 else if (a[1].endsWith('/rulesets')) out([]);
 else if (call.endsWith('--jq .id')) out('42');
 else if (!call.includes('-X')) out({ allow_auto_merge: true, delete_branch_on_merge: true, allow_merge_commit: true });

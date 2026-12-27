@@ -198,8 +198,8 @@ export function parse_env(text) {
 }
 
 /**
- * The app in a folder (`--from`), as { path: contents }. Installed packages, build output and
- * git's own folder are skipped. Refuses .env files (the repo may be public) and symlinks (they
+ * The app in a folder (`--from`), as { path: contents }. Installed packages, build output,
+ * git's own folder and what its .gitignore leaves out are skipped. Refuses .env files (the repo may be public) and symlinks (they
  * could bring in files from outside the folder), before anything is made.
  */
 export function read_app(dir) {
@@ -209,15 +209,33 @@ export function read_app(dir) {
             const p = rel ? `${rel}/${e.name}` : e.name;
             if (e.isSymbolicLink()) throw new Error(`--from: ${p} is a symlink`);
             if (/^\.env/i.test(e.name)) throw new Error(`--from: ${p} may hold secrets`);
-            if (['node_modules', '.next', '.git'].includes(e.name)) continue;
+            // Any case: on a Mac's disk .GIT is .git, and its config can run commands
+            if (['node_modules', '.next', '.git'].includes(e.name.toLowerCase())) continue;
             if (e.isDirectory()) walk(p);
             else if (e.isFile()) files[p] = fs.readFileSync(path.join(dir, p));
             else throw new Error(`--from: ${p} isn't a regular file`);
         }
     };
     walk('');
+    for (const p of ignored(dir, Object.keys(files))) delete files[p];
     if (!Object.keys(files).length) throw new Error(`--from: no files in ${dir}`);
     return files;
+}
+
+/** Which of a folder's files its .gitignore leaves out (`git add` would refuse them). */
+function ignored(dir, paths) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'new-project-'));
+    try {
+        run('git', ['init', '-q', tmp]);
+        const out = run(
+            'git',
+            ['--git-dir', path.join(tmp, '.git'), '--work-tree', '.', 'check-ignore', '--stdin', '-z'],
+            { cwd: dir, input: paths.join('\0'), allow_fail: true } // it exits 1 when none is
+        );
+        return (out || '').split('\0').filter(Boolean);
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
 }
 
 /** The first commit's files: the pipeline's win over the app's (AGENTS.md, CLAUDE.md, callers). */
@@ -754,4 +772,4 @@ function main() {
     manual.forEach((m, i) => console.log(`  ${i + 1}. ${m}`));
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) main();

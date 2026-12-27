@@ -71,6 +71,23 @@ test('--from refuses .env files and symlinks, at any depth', t => {
     assert.throws(() => read_app(folder(t)), /no files/);
 });
 
+test("--from skips git's folder in any case, and what .gitignore leaves out", t => {
+    const dir = folder(t, {
+        'a.txt': 'a', '.gitignore': '.DS_Store\nnext-env.d.ts\n', '.DS_Store': '', 'sub/.DS_Store': '',
+        'next-env.d.ts': '', '.GIT/config': '[core]\n\tfsmonitor = touch /tmp/x\n'
+    });
+    assert.deepEqual(Object.keys(read_app(dir)).sort(), ['.gitignore', 'a.txt']);
+});
+
+test('both scripts run through a symlinked path', t => {
+    const link = path.join(folder(t), 'repo');
+    fs.symlinkSync(ROOT, link);
+    for (const s of ['starter', 'new-project']) {
+        const r = spawnSync('node', [path.join(link, 'bin', `${s}.mjs`), '--help'], { encoding: 'utf8' });
+        assert.match(r.stdout, /^Usage:/, s);
+    }
+});
+
 test("the pipeline's files win over the app's", () => {
     const files = first_files({ 'AGENTS.md': 'app', 'a.txt': 'a' }, { 'AGENTS.md': 'pipeline' });
     assert.deepEqual(files, { 'AGENTS.md': 'pipeline', 'a.txt': 'a' });

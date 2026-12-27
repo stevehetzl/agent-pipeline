@@ -1,25 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { add_overlay, bare_env, hand_over, left_out, parse_args } from '../bin/starter.mjs';
 import { first_files, read_app } from '../bin/new-project.mjs';
+import { bootstrap as run_bootstrap, folder } from './bootstrap.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SCRIPT = path.join(ROOT, 'bin', 'new-project.mjs');
-
-function folder(t, files = {}) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'starter-test-'));
-    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-    for (const [p, text] of Object.entries(files)) {
-        fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true });
-        fs.writeFileSync(path.join(dir, p), text);
-    }
-    return dir;
-}
+const bootstrap = (t, app, args = [], more = {}) => run_bootstrap(t, ['--from', app, ...args], more);
 
 test('the starter checks its name and description', () => {
     const o = parse_args(['x', '--name', 'my-app']);
@@ -104,52 +95,6 @@ test("the pipeline's files win over the app's", () => {
     const files = first_files({ 'AGENTS.md': 'app', 'a.txt': 'a' }, { 'AGENTS.md': 'pipeline' });
     assert.deepEqual(files, { 'AGENTS.md': 'pipeline', 'a.txt': 'a' });
 });
-
-// The whole script against a stub `gh` whose repo is a bare one on disk
-const GH = `#!/usr/bin/env node
-const { execFileSync } = require('child_process');
-const fs = require('fs');
-const a = process.argv.slice(2), what = a.slice(0, 2).join(' ');
-const { BARE, HAS_COMMITS, GH_LOG } = process.env;
-const out = v => console.log(typeof v === 'string' ? v : JSON.stringify(v));
-fs.appendFileSync(GH_LOG, a.join(' ') + '\\n');
-if (what === 'repo view') {
-  if (process.env.NO_REPO) process.exit(1);
-  out({ name: 'app', visibility: 'PUBLIC', defaultBranchRef: { name: HAS_COMMITS ? 'main' : '' } });
-}
-else if (what === 'repo clone') execFileSync('git', ['clone', '-q', BARE, a[3]]);
-else if (what === 'project list') out({ projects: [{ title: 'app', number: 7 }] });
-else if (what === 'pr create') out('https://example.test/pr/1');
-else if (what === 'label list' || what === 'secret list') out([]);
-else if (a[0] === 'api' && a[1].includes('/contents/')) process.exit(1);
-else if (a[0] === 'api' && a[1].endsWith('/rulesets')) out([]);
-else if (a[0] === 'api') out({ allow_auto_merge: true, delete_branch_on_merge: true, allow_merge_commit: true });
-`;
-
-function bootstrap(t, app, args = [], more = {}) {
-    const dir = folder(t, { log: '' });
-    fs.writeFileSync(path.join(dir, 'gh'), GH, { mode: 0o755 });
-    const bare = path.join(dir, 'bare.git');
-    const git = (...a) => execFileSync('git', a, { encoding: 'utf8', env }).trim();
-    const env = {
-        ...process.env, PATH: `${dir}:${process.env.PATH}`, BARE: bare, GH_LOG: path.join(dir, 'log'),
-        GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
-        GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test', ...more
-    };
-    git('init', '-q', '--bare', '-b', 'main', bare);
-    if (more.HAS_COMMITS) {
-        const seed = path.join(dir, 'seed');
-        git('clone', '-q', bare, seed);
-        git('-C', seed, 'switch', '-q', '-c', 'main');
-        git('-C', seed, 'commit', '-q', '--allow-empty', '-m', 'first');
-        git('-C', seed, 'push', '-q', 'origin', 'main');
-    }
-    const r = spawnSync(
-        'node', [SCRIPT, 'app', '--owner', 'o', '--evals', 'none', '--from', app, ...args],
-        { encoding: 'utf8', env }
-    );
-    return { ...r, git: (...a) => git('-C', bare, ...a), log: () => fs.readFileSync(env.GH_LOG, 'utf8') };
-}
 
 test("an empty repo gets the app and the pipeline's files as one first commit", t => {
     const icon = Buffer.from([0, 255, 128, 10]);

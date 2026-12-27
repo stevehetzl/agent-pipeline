@@ -2,7 +2,7 @@
 // Stands up a repo for the agent pipeline, or brings an existing one up to date: the repo, its
 // settings, the labels, a board, the caller workflows, starter AGENTS.md/CLAUDE.md, a ruleset on
 // the default branch, the secrets, and the repo registered in agent-console. Then it lists the
-// steps only a person can do. Idempotent: every step checks first, so a second run changes
+// steps only a person can do, and files them as the repo's first issue. Idempotent: every step checks first, so a second run changes
 // nothing. `--dry-run` only reads and says what it would do.
 //
 // Uses the `gh` CLI (signed in as the owner) and git; no npm packages. Secret values are read
@@ -43,6 +43,13 @@ const HELP = `Usage: node bin/new-project.mjs <name> [options]
   --secrets-file <path>    KEY=VALUE file with CLAUDE_CODE_OAUTH_TOKEN (and PROJECTS_TOKEN)
   --evals <dir>            An agent-console checkout to register the repo in (default:
                            ~/dev/agent-console, or an older ~/dev/agent-evals; "none" to skip)
+  --app-installation <name>=<id>
+                           Give this GitHub app access to the repo, e.g. claude=123 (repeatable).
+                           The id is the number in the address of the app's Configure page,
+                           https://github.com/settings/installations. If GitHub refuses, it
+                           stays a step for a person
+  --summary <file>         Write the repo, board and first issue's URLs and the manual steps to
+                           this file as JSON, also when the run fails or is a dry run
   --triage-label <label>   Add the triage workflow for issues with this label (e.g. error-report)
   --dry-run                Read only: say what would be done
   --help`;
@@ -50,7 +57,7 @@ const HELP = `Usage: node bin/new-project.mjs <name> [options]
 // ---- arguments
 
 function parse_args(argv) {
-    const o = { required_checks: [] };
+    const o = { required_checks: [], apps: {} };
     const rest = [];
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
@@ -76,6 +83,12 @@ function parse_args(argv) {
         else if (a === '--npm-projects') o.npm_projects = val();
         else if (a === '--from') o.from = val();
         else if (a === '--ref') o.ref = val();
+        else if (a === '--summary') o.summary = val();
+        else if (a === '--app-installation') {
+            const m = /^([a-z][a-z0-9-]*)=(\d+)$/.exec(val());
+            if (!m) fail('--app-installation needs <name>=<id>, e.g. claude=123');
+            o.apps[m[1]] = m[2];
+        }
         else if (a === '--secrets-file') o.secrets_file = val();
         else if (a === '--evals') o.evals = val();
         else if (a === '--triage-label') o.triage_label = val();
@@ -93,7 +106,7 @@ function fail(msg) {
 
 // ---- helpers
 
-function run(cmd, args, { input, cwd, allow_fail = false } = {}) {
+function run(cmd, args, { input, cwd, allow_fail = false, fine } = {}) {
     try {
         return execFileSync(cmd, args, {
             encoding: 'utf8',
@@ -102,6 +115,7 @@ function run(cmd, args, { input, cwd, allow_fail = false } = {}) {
             stdio: ['pipe', 'pipe', 'pipe']
         }).trim();
     } catch (e) {
+        if (fine?.test(e.stderr)) return ''; // an error that says it's done already
         if (allow_fail) return null;
         const err = (e.stderr || e.message || '').toString().trim();
         fail(
@@ -230,10 +244,44 @@ export function first_files(app, pipeline) {
     return { ...app, ...pipeline };
 }
 
+/** The topic every repo on the pipeline has: agent-console's bridge finds the repos by it. */
+export const TOPIC = 'agent-pipeline';
+
+/** The repo's topics with ours added, or null when it's there already. */
+export function add_topic(topics) {
+    return topics.includes(TOPIC) ? null : [...topics, TOPIC];
+}
+
+/** Hidden in the first issue's body, so a later run finds it and never files a second one. */
+export const FIRST_ISSUE = '<!-- agent-pipeline: first issue -->';
+
+/** The first issue: the steps only a person can do, as a checklist. */
+export function first_issue(name, full, steps) {
+    const todo = `Fill in the _TODO_ sections of [\`AGENTS.md\`](https://github.com/${full}/blob/HEAD/AGENTS.md): every agent reads it first.`;
+    return {
+        title: `Finish setting up ${name}`,
+        body: [
+            'The steps [agent-pipeline](https://github.com/stevehetzl/agent-pipeline)\'s bootstrap',
+            'couldn\'t do or check. Tick a step that\'s already done.',
+            '',
+            ...[...steps, todo].map(s => `- [ ] ${s}`),
+            '',
+            FIRST_ISSUE,
+            ''
+        ].join('\n')
+    };
+}
+
 // ---- the steps
 
 const manual = [];
 let dry = false;
+// What --summary writes; filled in as the steps run, so a failed run says how far it got
+const summary = { repo: null, board: null, first_issue: null };
+
+export function summary_json(s, steps, { dry_run, ok }) {
+    return `${JSON.stringify({ ok, dry_run, ...s, manual_steps: steps }, null, 2)}\n`;
+}
 
 function step(title) {
     console.log(`\n${title}`);
@@ -252,6 +300,7 @@ function ensure_repo(o, full) {
     });
     if (repo) {
         ok(`exists (${repo.visibility.toLowerCase()})`);
+        summary.repo = `https://github.com/${full}`;
         return repo.defaultBranchRef?.name || null;
     }
     did(`create it (${o.private ? 'private' : 'public'})`);
@@ -259,6 +308,7 @@ function ensure_repo(o, full) {
         const args = ['repo', 'create', full, o.private ? '--private' : '--public'];
         if (o.description) args.push('--description', o.description);
         gh(args);
+        summary.repo = `https://github.com/${full}`;
     }
     return null;
 }
@@ -282,6 +332,59 @@ function ensure_settings(full) {
         manual.push(
             `Auto-merge needs a public repo or GitHub Pro: https://github.com/${full}/settings (without it, the agents' PRs wait for you to merge).`
         );
+    }
+}
+
+function ensure_topic(full) {
+    step('Topic');
+    const names = gh_json(['api', `repos/${full}/topics`], { allow_fail: true })?.names;
+    // Setting topics replaces them all, so never without having read them
+    if (!names && !dry) return console.log("  ! could not read the repo's topics, left as they are");
+    const want = add_topic(names || []);
+    if (!want) return ok(TOPIC);
+    did(`add the topic ${TOPIC}`);
+    if (dry) return;
+    const set = gh(['api', '-X', 'PUT', `repos/${full}/topics`, '--input', '-'], {
+        input: JSON.stringify({ names: want }),
+        allow_fail: true
+    });
+    if (set === null) {
+        console.log('  ! GitHub refused');
+        manual.push(`Add the topic \`${TOPIC}\` to the repo: https://github.com/${full} → About → ⚙.`);
+    }
+}
+
+/** Gives the GitHub apps of --app-installation access to the repo; what's refused is left to a person. */
+function ensure_apps(o, full) {
+    const apps = { claude: null, ...o.apps };
+    step('GitHub apps');
+    for (const [app, id] of Object.entries(apps)) {
+        const title = app[0].toUpperCase() + app.slice(1);
+        const by_hand = `Give the ${title} GitHub app access to ${full}: https://github.com/settings/installations${id ? `/${id}` : ` → ${title} → Configure`} → add the repo → Save.`;
+        if (!id) {
+            console.log(`  - ${app}: no --app-installation, left to a person`);
+            manual.push(by_hand);
+            continue;
+        }
+        const repos = gh(
+            ['api', '--paginate', `user/installations/${id}/repositories?per_page=100`, '--jq', '.repositories[].full_name'],
+            { allow_fail: true }
+        );
+        if (repos?.toLowerCase().split('\n').includes(full.toLowerCase())) {
+            ok(`${app} has access`);
+            continue;
+        }
+        did(`give ${app} access (installation ${id})`);
+        if (dry) continue;
+        const repo_id = gh(['api', `repos/${full}`, '--jq', '.id']);
+        const put = gh(['api', '-X', 'PUT', `user/installations/${id}/repositories/${repo_id}`], {
+            allow_fail: true,
+            fine: /HTTP 304/ // it had access; some tokens may add a repo but not list them
+        });
+        if (put === null) {
+            console.log('  ! GitHub refused, left to a person');
+            manual.push(by_hand);
+        }
     }
 }
 
@@ -346,6 +449,7 @@ function ensure_board(o, owner, full) {
             }
         }
     }
+    if (o.board) summary.board = `https://github.com/users/${owner}/projects/${o.board}`;
     if (o.board && !dry) {
         // Linking twice is harmless
         gh(['project', 'link', String(o.board), '--owner', owner, '--repo', full], {
@@ -442,6 +546,9 @@ function ensure_files(o, owner, full, default_branch) {
     }
     fs.rmSync(tmp, { recursive: true, force: true });
 }
+
+const HOSTING =
+    'If it has a frontend to host: import the repo in Vercel (or your host): https://vercel.com/new; see stevehetzl/agent-console#18 for checking deploys.';
 
 const RULESET = 'main: PR with CI passing';
 
@@ -542,6 +649,9 @@ function ensure_evals(o, full) {
         ok('skipped (no agent-console checkout)');
         return;
     }
+    manual.push(
+        `If agent-console's \`COLLECT_GITHUB_TOKEN\` is limited to chosen repos, add ${full} to it: https://github.com/settings/personal-access-tokens.`
+    );
     const list = run('node', ['scripts/projects.mjs', 'list'], { cwd: dir, allow_fail: true });
     if (list === null) {
         console.log('  ! could not read agent-console projects (is its .env.local set?)');
@@ -567,6 +677,34 @@ function ensure_evals(o, full) {
         ],
         { cwd: dir }
     );
+}
+
+function ensure_first_issue(o, owner, full) {
+    step('First issue');
+    // Only an issue this account filed: anyone can put the marker in theirs on a public repo
+    const me = gh(['api', 'user', '--jq', '.login']);
+    const found = gh(
+        ['api', '--paginate', `repos/${full}/issues?state=all&per_page=100`, '--jq',
+            `.[] | select((.pull_request | not) and .user.login == "${me}") | select((.body // "") | contains("${FIRST_ISSUE}")) | .html_url`],
+        { allow_fail: dry }
+    )?.split('\n')[0];
+    if (found) {
+        summary.first_issue = found;
+        ok(found);
+    } else {
+        const { title, body } = first_issue(o.name, full, manual);
+        did(`file "${title}" with the steps below`);
+        if (dry) return;
+        summary.first_issue = gh(
+            ['issue', 'create', '-R', full, '--title', title, '--label', 'you', '--body-file', '-'],
+            { input: body }
+        );
+        console.log(`    ${summary.first_issue}`);
+    }
+    // Adding it twice is harmless
+    if (!dry && o.board) {
+        gh(['project', 'item-add', String(o.board), '--owner', owner, '--url', summary.first_issue]);
+    }
 }
 
 // ---- main
@@ -600,6 +738,12 @@ function main() {
 
     const owner = o.owner || gh(['api', 'user', '--jq', '.login']);
     const full = `${owner}/${o.name}`;
+    if (o.summary) {
+        // On exit, so a run that stops half way still says what it made
+        process.on('exit', code =>
+            fs.writeFileSync(o.summary, summary_json(summary, manual, { dry_run: dry, ok: code === 0 }))
+        );
+    }
     console.log(`${dry ? 'Dry run: ' : ''}setting up ${full} for the agent pipeline (@${o.ref})`);
 
     const default_branch = ensure_repo(o, full);
@@ -608,24 +752,26 @@ function main() {
         !default_branch &&
         !gh_json(['repo', 'view', full, '--json', 'name'], { allow_fail: true })
     ) {
+        ensure_topic(full);
+        ensure_apps(o, full);
         ensure_files(o, owner, full, null);
+        manual.push(HOSTING);
+        ensure_first_issue(o, owner, full);
         console.log('\n(The rest needs the repo; a real run makes it first.)');
     } else {
         ensure_settings(full);
+        ensure_topic(full);
+        ensure_apps(o, full);
         ensure_labels(full, o);
         ensure_board(o, owner, full);
         ensure_files(o, owner, full, default_branch);
         ensure_ruleset(o, full);
         ensure_secrets(o, full);
         ensure_evals(o, full);
+        manual.push(HOSTING);
+        ensure_first_issue(o, owner, full);
     }
 
-    manual.unshift(
-        `Install the Claude GitHub app on ${full}: https://github.com/settings/installations → Claude → Configure → add the repo → Save.`
-    );
-    manual.push(
-        'If it has a frontend to host: import the repo in Vercel (or your host); see agent-console#18 for checking deploys.'
-    );
     console.log('\nSteps only a person can do:');
     manual.forEach((m, i) => console.log(`  ${i + 1}. ${m}`));
 }

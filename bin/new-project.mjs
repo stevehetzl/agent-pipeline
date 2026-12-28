@@ -339,18 +339,15 @@ function ensure_settings(full) {
         execFileSync('sleep', ['2']);
     }
     const url = `https://github.com/${full}/settings`;
-    if (after.private) {
-        // GitHub Free has no auto-merge on private repos
-        console.log(`  ! ${stuck} didn't stick (a private repo needs GitHub Pro)`);
-        manual.push(
-            `Auto-merge needs a public repo or GitHub Pro: ${url} (without it, the agents' PRs wait for you to merge).`
-        );
-    } else {
-        console.log(`  ! ${stuck} didn't stick: ${url}`);
-        manual.push(
-            `Check ${stuck} in the repo's settings, which didn't stick: ${url} (without auto-merge, the agents' PRs wait for you to merge).`
-        );
-    }
+    const auto = after.allow_auto_merge !== true;
+    // GitHub Free has no auto-merge on private repos
+    const pro = auto && after.private;
+    console.log(`  ! ${stuck} didn't stick${pro ? ' (a private repo needs GitHub Pro)' : ''}: ${url}`);
+    manual.push(
+        `Turn on ${stuck} in the repo's settings, which didn't stick: ${url}` +
+            (pro ? '. Auto-merge needs a public repo or GitHub Pro' : '') +
+            (auto ? " (without auto-merge, the agents' PRs wait for you to merge)." : '.')
+    );
 }
 
 function ensure_topic(full) {

@@ -320,24 +320,38 @@ function ensure_repo(o, full) {
     return null;
 }
 
+const SETTINGS = { allow_auto_merge: true, delete_branch_on_merge: true, allow_merge_commit: true };
+const settings_off = r => Object.keys(SETTINGS).filter(k => r?.[k] !== SETTINGS[k]);
+
+/** Turns the settings on. When they still read as off, returns that last read for check_settings. */
 function ensure_settings(full) {
     step('Settings');
     const r = gh_json(['api', `repos/${full}`], { allow_fail: true });
-    const want = { allow_auto_merge: true, delete_branch_on_merge: true, allow_merge_commit: true };
-    const off = Object.entries(want).filter(([k, v]) => !r || r[k] !== v);
-    if (!off.length) return ok('auto-merge, delete branch on merge, merge commits');
-    did(`set ${off.map(([k]) => k).join(', ')}`);
-    if (dry) return;
-    gh(['api', '-X', 'PATCH', `repos/${full}`, ...off.flatMap(([k, v]) => ['-F', `${k}=${v}`])]);
+    const off = settings_off(r);
+    if (!off.length) {
+        ok('auto-merge, delete branch on merge, merge commits');
+        return null;
+    }
+    did(`set ${off.join(', ')}`);
+    if (dry) return null;
+    gh(['api', '-X', 'PATCH', `repos/${full}`, ...off.flatMap(k => ['-F', `${k}=${SETTINGS[k]}`])]);
     // GitHub can take a few seconds to show the change on a new repo (#55)
-    let after, stuck;
     for (let reads = 1; ; reads++) {
-        after = gh_json(['api', `repos/${full}`]);
-        stuck = Object.keys(want).filter(k => after[k] !== want[k]).join(', ');
-        if (!stuck) return;
-        if (reads === 5) break;
+        const after = gh_json(['api', `repos/${full}`]);
+        if (!settings_off(after).length) return null;
+        if (reads === 5) return after;
         execFileSync('sleep', ['2']);
     }
+}
+
+// A new repo's settings can take longer than ensure_settings waits (#58), so what still looked off
+// is read once more after the other steps, before anybody is told to turn it on.
+// If that read fails, the earlier one (before) counts
+function check_settings(full, before) {
+    const after = gh_json(['api', `repos/${full}`], { allow_fail: true }) || before;
+    const stuck = settings_off(after).join(', ');
+    if (!stuck) return;
+    step('Settings, checked again');
     const url = `https://github.com/${full}/settings`;
     const auto = after.allow_auto_merge !== true;
     // GitHub Free has no auto-merge on private repos
@@ -690,9 +704,12 @@ function ensure_evals(o, full) {
         ok('skipped (no agent-console checkout)');
         return;
     }
-    manual.push(
-        `If agent-console's \`COLLECT_GITHUB_TOKEN\` is limited to chosen repos, add ${full} to it: https://github.com/settings/personal-access-tokens.`
-    );
+    // A fine-grained token reads public repos that aren't on its list. Unreadable counts as private
+    if (gh_json(['api', `repos/${full}`], { allow_fail: true })?.private !== false) {
+        manual.push(
+            `If agent-console's \`COLLECT_GITHUB_TOKEN\` is limited to chosen repos, add ${full} to it: https://github.com/settings/personal-access-tokens.`
+        );
+    }
     const list = run('node', ['scripts/projects.mjs', 'list'], { cwd: dir, allow_fail: true });
     if (list === null) {
         console.log('  ! could not read agent-console projects (is its .env.local set?)');
@@ -840,7 +857,7 @@ async function main() {
         ensure_first_issue(o, owner, full);
         console.log('\n(The rest needs the repo; a real run makes it first.)');
     } else {
-        ensure_settings(full);
+        const unsure = ensure_settings(full);
         ensure_topic(full);
         ensure_apps(o, full);
         ensure_labels(full, o);
@@ -850,6 +867,7 @@ async function main() {
         ensure_secrets(o, full);
         ensure_evals(o, full);
         await ensure_hosting(o, full, default_branch || 'main');
+        if (unsure) check_settings(full, unsure);
         ensure_first_issue(o, owner, full);
     }
 

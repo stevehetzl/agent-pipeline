@@ -62,12 +62,14 @@ The first repo to use it is agent-console (`~/dev/agent-console`, called agent-e
   latest `v1` baseline with agent-console's **Replay** workflow (agent-console#202; about an
   hour for 8 cases):
   `gh workflow run replay.yml -R stevehetzl/agent-console -f label=<candidate> -f ref=<branch or sha> -f pr=<this repo's PR number>`.
-  It replays, collects and judges, compares with the newest `v1-…` baseline, and posts a
+  It replays, collects and judges, compares with the newest baseline, and posts a
   Claude verdict ("Safe to move `v1`" or what regressed) on the PR; the full comparison is in
   the run's summary and on `/evals/replay`. **Don't move `v1` if a case got worse** (a judge
   that passed now fails, or checks that passed now fail) unless the owner accepts it. After
-  the move, start the workflow again with `-f label=v1-<date> -f ref=v1`: that's the next
-  baseline. Changes that don't change behaviour (docs, comments, `bin/`, `templates/`) move
+  the move, don't replay again (owner's call, 2026-12-27): mark the replay that passed as the next
+  baseline, in `~/dev/agent-console`, with `npm run replay:baseline -- --label <candidate>`. It
+  refuses a replay of another commit than `v1`'s; `--without-commit` allows one that recorded
+  none. Changes that don't change behaviour (docs, comments, `bin/`, `templates/`) move
   `v1` without a replay. Replays are started by hand only, never on a schedule (about 20 agent
   runs each, on the Claude subscription), and one at a time. The workflow uses agent-console's
   `SANDBOX_TOKEN` secret (it pushes workflow files to the private `pipeline-sandbox`); the

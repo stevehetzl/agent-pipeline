@@ -323,30 +323,32 @@ function ensure_repo(o, full) {
 const SETTINGS = { allow_auto_merge: true, delete_branch_on_merge: true, allow_merge_commit: true };
 const settings_off = r => Object.keys(SETTINGS).filter(k => r?.[k] !== SETTINGS[k]);
 
-/** Turns the settings on. True when they still read as off: check_settings then decides, later. */
+/** Turns the settings on. When they still read as off, returns that last read for check_settings. */
 function ensure_settings(full) {
     step('Settings');
     const r = gh_json(['api', `repos/${full}`], { allow_fail: true });
     const off = settings_off(r);
     if (!off.length) {
         ok('auto-merge, delete branch on merge, merge commits');
-        return false;
+        return null;
     }
     did(`set ${off.join(', ')}`);
-    if (dry) return false;
+    if (dry) return null;
     gh(['api', '-X', 'PATCH', `repos/${full}`, ...off.flatMap(k => ['-F', `${k}=${SETTINGS[k]}`])]);
     // GitHub can take a few seconds to show the change on a new repo (#55)
     for (let reads = 1; ; reads++) {
-        if (!settings_off(gh_json(['api', `repos/${full}`])).length) return false;
-        if (reads === 5) return true;
+        const after = gh_json(['api', `repos/${full}`]);
+        if (!settings_off(after).length) return null;
+        if (reads === 5) return after;
         execFileSync('sleep', ['2']);
     }
 }
 
 // A new repo's settings can take longer than ensure_settings waits (#58), so what still looked off
-// is read once more after the other steps, before anybody is told to turn it on
-function check_settings(full) {
-    const after = gh_json(['api', `repos/${full}`]);
+// is read once more after the other steps, before anybody is told to turn it on.
+// If that read fails, the earlier one (before) counts
+function check_settings(full, before) {
+    const after = gh_json(['api', `repos/${full}`], { allow_fail: true }) || before;
     const stuck = settings_off(after).join(', ');
     if (!stuck) return;
     step('Settings, checked again');
@@ -855,7 +857,7 @@ async function main() {
         ensure_first_issue(o, owner, full);
         console.log('\n(The rest needs the repo; a real run makes it first.)');
     } else {
-        const settings_unsure = ensure_settings(full);
+        const unsure = ensure_settings(full);
         ensure_topic(full);
         ensure_apps(o, full);
         ensure_labels(full, o);
@@ -865,7 +867,7 @@ async function main() {
         ensure_secrets(o, full);
         ensure_evals(o, full);
         await ensure_hosting(o, full, default_branch || 'main');
-        if (settings_unsure) check_settings(full);
+        if (unsure) check_settings(full, unsure);
         ensure_first_issue(o, owner, full);
     }
 

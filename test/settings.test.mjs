@@ -57,3 +57,13 @@ test('another setting that never shows up on a private repo says nothing of auto
     assert.match(steps[0], /delete_branch_on_merge/);
     assert.doesNotMatch(steps[0], /auto-merge|GitHub Pro/i);
 });
+
+test('when the last read fails, the earlier one counts and the first issue is still filed', t => {
+    const r = bootstrap(t, [], { SETTINGS_OFF: '99', SETTING: 'allow_auto_merge', PRIVATE: '1', FAIL_READ: '7' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(reads(r), 7);
+    const steps = about_settings(r);
+    assert.equal(steps.length, 1);
+    assert.match(steps[0], /Turn on allow_auto_merge in .*GitHub Pro/);
+    assert.ok(first_issue_body(r).includes(steps[0]));
+});

@@ -20,12 +20,13 @@ export function folder(t, files = {}) {
 // Logs every call with what it got on stdin, as one JSON line. TOPICS, ISSUE, APP_REPOS,
 // SETUP_PRS (the open PRs from the setup branch) and REFUSE (part of a call that fails, with the
 // status REFUSED) set what GitHub answers; SETUP_BRANCH seeds an earlier run's branch. The repo's
-// settings (all, or the one named in SETTING) read as off the first SETTINGS_OFF times, and the repo as private with PRIVATE.
+// settings (all, or the one named in SETTING) read as off the first SETTINGS_OFF times, and the repo as private with PRIVATE;
+// the read numbered FAIL_READ fails.
 const GH = `#!/usr/bin/env node
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const a = process.argv.slice(2), what = a.slice(0, 2).join(' '), call = a.join(' ');
-const { BARE, HAS_COMMITS, GH_LOG, NO_REPO, TOPICS, ISSUE, APP_REPOS, SETUP_PRS, REFUSE, REFUSED, SETTINGS_OFF, SETTING, PRIVATE } = process.env;
+const { BARE, HAS_COMMITS, GH_LOG, NO_REPO, TOPICS, ISSUE, APP_REPOS, SETUP_PRS, REFUSE, REFUSED, SETTINGS_OFF, SETTING, PRIVATE, FAIL_READ } = process.env;
 const out = v => console.log(typeof v === 'string' ? v : JSON.stringify(v));
 const stdin = a.includes('-') ? fs.readFileSync(0, 'utf8') : '';
 fs.appendFileSync(GH_LOG, JSON.stringify({ call, stdin }) + '\\n');
@@ -58,6 +59,7 @@ else if (a[1].endsWith('/rulesets')) out([]);
 else if (call.endsWith('--jq .id')) out('42');
 else if (!call.includes('-X')) {
   const reads = fs.readFileSync(GH_LOG, 'utf8').split('\\n').filter(l => l.includes('"call":"api repos/o/app"')).length;
+  if (reads === +FAIL_READ) { console.error('gh: HTTP 502'); process.exit(1); }
   const on = k => reads > +(SETTINGS_OFF || 0) || !!SETTING && SETTING !== k;
   out({ private: !!PRIVATE, allow_auto_merge: on('allow_auto_merge'), delete_branch_on_merge: on('delete_branch_on_merge'), allow_merge_commit: true });
 }

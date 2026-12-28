@@ -329,15 +329,26 @@ function ensure_settings(full) {
     did(`set ${off.map(([k]) => k).join(', ')}`);
     if (dry) return;
     gh(['api', '-X', 'PATCH', `repos/${full}`, ...off.flatMap(([k, v]) => ['-F', `${k}=${v}`])]);
-    const after = gh_json(['api', `repos/${full}`]);
-    const stuck = Object.entries(want).filter(([k, v]) => after[k] !== v);
-    if (stuck.length) {
+    // GitHub can take a few seconds to show the change on a new repo (#55)
+    let after, stuck;
+    for (let reads = 1; ; reads++) {
+        after = gh_json(['api', `repos/${full}`]);
+        stuck = Object.keys(want).filter(k => after[k] !== want[k]).join(', ');
+        if (!stuck) return;
+        if (reads === 5) break;
+        execFileSync('sleep', ['2']);
+    }
+    const url = `https://github.com/${full}/settings`;
+    if (after.private) {
         // GitHub Free has no auto-merge on private repos
-        console.log(
-            `  ! ${stuck.map(([k]) => k).join(', ')} didn't stick (a private repo needs GitHub Pro)`
-        );
+        console.log(`  ! ${stuck} didn't stick (a private repo needs GitHub Pro)`);
         manual.push(
-            `Auto-merge needs a public repo or GitHub Pro: https://github.com/${full}/settings (without it, the agents' PRs wait for you to merge).`
+            `Auto-merge needs a public repo or GitHub Pro: ${url} (without it, the agents' PRs wait for you to merge).`
+        );
+    } else {
+        console.log(`  ! ${stuck} didn't stick: ${url}`);
+        manual.push(
+            `Check ${stuck} in the repo's settings, which didn't stick: ${url} (without auto-merge, the agents' PRs wait for you to merge).`
         );
     }
 }

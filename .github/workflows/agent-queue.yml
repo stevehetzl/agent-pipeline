@@ -137,8 +137,12 @@ jobs:
             titles=$(jq -nc --argjson pr "$1" --argjson ci "$2" '["Repair branch \($pr.headRefName)",
               "Repair run \($ci.databaseId)", "Revise branch \($pr.headRefName)", "Revise PR #\($pr.number)"]')
             for w in "$REPAIR" "$REVISE"; do
-              # gh fails for a workflow the repo doesn't have
-              runs=$(gh run list -R "$R" -w "$w" --limit 50 --json status,displayTitle 2>/dev/null) || continue
+              if ! runs=$(gh run list -R "$R" -w "$w" --limit 50 --json status,displayTitle 2>&1); then
+                # The repo doesn't have this workflow. After any other error, wait for the next look
+                grep -q 'HTTP 404' <<<"$runs" && continue
+                echo "::warning::Couldn't read the runs of $w: $runs"
+                return 0
+              fi
               jq -e --argjson titles "$titles" 'any(.[]; .status != "completed" and
                 (.displayTitle | IN($titles[])))' <<<"$runs" >/dev/null && return 0
               # Repair starts a moment after CI fails, so a fresh failure waits for it to appear

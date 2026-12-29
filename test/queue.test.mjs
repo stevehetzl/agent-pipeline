@@ -121,6 +121,12 @@ test('a repo without Repair and Revise calls the PR stuck at once', () => {
     assert.match(failedPr({ 'repair.yml': null, 'revise.yml': null }, { minutes: 0 }).log, STUCK);
 });
 
+test('an error reading the repairs is not taken for a repo without them', () => {
+    const { log, stdout } = failedPr({ 'repair.yml': 'HTTP 502: Bad Gateway' });
+    assert.equal(log, '');
+    assert.match(stdout, /::warning::Couldn't read the runs of repair\.yml/);
+});
+
 test('a PR whose CI has not failed holds the queue until it has been idle for 2 hours', () => {
     assert.equal(failedPr({}, { conclusion: 'success' }).log, '');
     assert.match(failedPr({}, { conclusion: 'success', minutes: 130 }).log, STUCK);

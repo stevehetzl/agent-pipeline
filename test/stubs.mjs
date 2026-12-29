@@ -32,10 +32,12 @@ const answer = v => {
   process.stdout.write(r.stdout); process.stderr.write(r.stderr); process.exitCode = r.status;
 };
 const what = a.slice(0, 2).join(' ');
-// runs holds the runs of each workflow; null is a workflow the repo doesn't have
+// runs holds the runs of each workflow; null is a workflow the repo doesn't have, a string is gh's error
 if (what === 'run list') {
   const runs = (s.runs || {})[a[a.indexOf('-w') + 1]];
-  if (runs === null) { console.error('could not find any workflows'); process.exitCode = 1; } else answer(runs || []);
+  if (runs === null || typeof runs === 'string') {
+    console.error(runs || 'HTTP 404: workflow not found on the default branch'); process.exitCode = 1;
+  } else answer(runs || []);
 }
 else if (what === 'pr list') answer(s.prs);
 else if (what === 'issue list') answer(s.listed || Object.keys(s.issues).map(n => ({ number: +n })));

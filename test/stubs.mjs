@@ -32,7 +32,11 @@ const answer = v => {
   process.stdout.write(r.stdout); process.stderr.write(r.stderr); process.exitCode = r.status;
 };
 const what = a.slice(0, 2).join(' ');
-if (what === 'run list') answer([]);
+// runs holds the runs of each workflow; null is a workflow the repo doesn't have
+if (what === 'run list') {
+  const runs = (s.runs || {})[a[a.indexOf('-w') + 1]];
+  if (runs === null) { console.error('could not find any workflows'); process.exitCode = 1; } else answer(runs || []);
+}
 else if (what === 'pr list') answer(s.prs);
 else if (what === 'issue list') answer(s.listed || Object.keys(s.issues).map(n => ({ number: +n })));
 else if (what === 'issue view') answer({ state: 'OPEN', author: { login: 'o' }, labels: [{ name: 'agent' }], body: s.issues[a[2]], ...s.meta });
@@ -51,7 +55,11 @@ export function run(script, state, env = {}) {
     const put = (f, text) => fs.writeFileSync(path.join(dir, f), text, { mode: 0o755 });
     put('gh', GH);
     put('sleep', '#!/bin/sh\n');
-    put('date', '#!/bin/sh\necho 2026-01-01T00:00:00Z\n'); // `date -d` is GNU only
+    // `date -d` is GNU only. With +%s it gives real seconds, of -d's time if there is one
+    put('date', `#!/usr/bin/env node
+const a = process.argv.slice(2), d = a.indexOf('-d');
+console.log(a.includes('+%s') ? Math.floor((d < 0 ? Date.now() : Date.parse(a[d + 1])) / 1000) : '2026-01-01T00:00:00Z');
+`);
     put('state.json', JSON.stringify({ prs: [], issues: {}, comments: [], ...state }));
     put('log', '');
     put('output', '');
@@ -69,6 +77,6 @@ export function run(script, state, env = {}) {
 
 export const queue = (issues, more = {}) =>
     run(step(read('agent-queue.yml'), 'Start the next issue if nothing is in flight'), { issues, ...more }, {
-        PROJECTS_TOKEN: '', PROJECT_NUMBER: '0', IMPLEMENT: 'implement.yml', CI_WORKFLOW: 'CI',
+        PROJECTS_TOKEN: '', PROJECT_NUMBER: '0', IMPLEMENT: 'implement.yml', CI_WORKFLOW: 'CI', REPAIR: 'repair.yml', REVISE: 'revise.yml',
         DEFAULT_BRANCH: 'main', EVENT: 'schedule', PR_ACTION: '', PR_MERGED: '', PR_BRANCH: ''
     });

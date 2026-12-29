@@ -10,6 +10,10 @@
 # holds, since that usually means something systemic is failing. Closing an agent PR without
 # merging marks its issue `agent-stuck`, so the agent doesn't simply redo it.
 #
+# A PR whose CI failed isn't stuck yet while Repair or Revise is on it (#59), so it holds the queue
+# until they end. Their runs are found by the callers' `run-name`, which names the branch or PR.
+# A repo without those two workflows calls the PR stuck at once.
+#
 # An issue waits, without being marked stuck, while an issue named in a line of its body like
 # `Blocked by #5` (or `Blocked by owner/repo#5, #7`) is open; an issue closing wakes the queue.
 # An issue whose body has a line starting `Changes .github/workflows/` gets the `workflows` label
@@ -47,6 +51,14 @@ on:
         description: The CI workflow's name or file, whose failure on an agent PR's head marks it stuck
         type: string
         default: CI
+      repair_workflow:
+        description: The caller's repair workflow file; a repo without one needs no change
+        type: string
+        default: repair.yml
+      revise_workflow:
+        description: The caller's revise workflow file; a repo without one needs no change
+        type: string
+        default: revise.yml
       default_branch:
         type: string
         default: main
@@ -83,6 +95,8 @@ jobs:
       PROJECT_NUMBER: ${{ inputs.project_number }}
       IMPLEMENT: ${{ inputs.implement_workflow }}
       CI_WORKFLOW: ${{ inputs.ci_workflow }}
+      REPAIR: ${{ inputs.repair_workflow }}
+      REVISE: ${{ inputs.revise_workflow }}
       DEFAULT_BRANCH: ${{ inputs.default_branch }}
       OWNER: ${{ github.repository_owner }}
       R: ${{ github.repository }}
@@ -116,9 +130,28 @@ jobs:
           done
           if [ "$busy" -gt 0 ]; then echo "An implement run is in flight"; exit 0; fi
 
+          # Whether Repair or Revise is on a PR whose CI failed: fixing <PR> <its failed CI run>.
+          # The titles are the callers' run-names (templates/callers/)
+          fixing() {
+            local w runs titles
+            titles=$(jq -nc --argjson pr "$1" --argjson ci "$2" '["Repair branch \($pr.headRefName)",
+              "Repair run \($ci.databaseId)", "Revise branch \($pr.headRefName)", "Revise PR #\($pr.number)"]')
+            for w in "$REPAIR" "$REVISE"; do
+              # gh fails for a workflow the repo doesn't have
+              runs=$(gh run list -R "$R" -w "$w" --limit 50 --json status,displayTitle 2>/dev/null) || continue
+              jq -e --argjson titles "$titles" 'any(.[]; .status != "completed" and
+                (.displayTitle | IN($titles[])))' <<<"$runs" >/dev/null && return 0
+              # Repair starts a moment after CI fails, so a fresh failure waits for it to appear
+              if [ "$w" = "$REPAIR" ]; then
+                jq -e 'now - (.updatedAt | fromdate) < 180' <<<"$2" >/dev/null && return 0
+              fi
+            done
+            return 1
+          }
+
           # Open agent PRs that aren't parked or stuck hold the queue
           blocking=$(gh pr list -R "$R" --label agent-pr --state open \
-            --json number,labels,headRefOid,updatedAt --jq '[.[] |
+            --json number,labels,headRefName,headRefOid,updatedAt --jq '[.[] |
               select(.labels | map(.name) | (index("needs-owner") or index("hold")) | not)]')
           if [ "$(jq length <<<"$blocking")" -gt 0 ]; then
             still=()
@@ -128,8 +161,15 @@ jobs:
               has "$pr" agent-stuck && continue
               reason=""
               ci=$(gh run list -R "$R" -w "$CI_WORKFLOW" --commit "$(jq -r .headRefOid <<<"$pr")" \
-                --json conclusion --jq '.[0].conclusion // ""')
-              if [ -z "$reason" ] && [ "$ci" = failure ]; then reason="CI failed on its latest commit"; fi
+                --json conclusion,databaseId,updatedAt --jq '.[0] // {}')
+              if [ "$(jq -r '.conclusion // ""' <<<"$ci")" = failure ]; then
+                if fixing "$pr" "$ci"; then
+                  echo "#$n: CI failed, and Repair or Revise is on it"
+                  still+=("#$n")
+                  continue
+                fi
+                reason="CI failed on its latest commit"
+              fi
               idle=$(( $(date +%s) - $(date -d "$(jq -r .updatedAt <<<"$pr")" +%s) ))
               if [ -z "$reason" ] && [ "$idle" -gt 7200 ]; then reason="it has had no activity for 2 hours"; fi
               if [ -n "$reason" ]; then

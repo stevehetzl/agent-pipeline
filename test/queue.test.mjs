@@ -1,5 +1,6 @@
 // The queue keeps moving (#39): the steps of agent-queue.yml and revise.yml, run against stub commands.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { test } from 'node:test';
 import { queue, read, run, step } from './stubs.mjs';
 
@@ -74,4 +75,65 @@ test('implement and revise queue agent-found bugs and documentation, not securit
         assert.equal(queued('agent-found', 'documentation', 'security'), false, file);
         assert.equal(queued('agent-found', 'enhancement'), false, file);
     }
+});
+
+const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString().replace(/\.\d+Z$/, 'Z');
+
+/** The queue with issue 5 to start and agent PR #9, whose CI ended `minutes` ago. */
+const failedPr = (runs, { minutes = 10, conclusion = 'failure' } = {}) =>
+    queue({ 5: 'x' }, {
+        prs: [{ number: 9, headRefName: '4-x', headRefOid: 'abc', updatedAt: ago(minutes), labels: [{ name: 'agent-pr' }] }],
+        runs: { CI: [{ conclusion, databaseId: 77, updatedAt: ago(minutes) }], ...runs }
+    });
+const STUCK = /^pr edit 9 -R o\/r --add-label agent-stuck$/m;
+
+test('a PR whose CI failed holds the queue while Repair or Revise is on it', () => {
+    for (const [file, displayTitle] of [
+        ['repair.yml', 'Repair branch 4-x'], ['repair.yml', 'Repair run 77'],
+        ['revise.yml', 'Revise branch 4-x'], ['revise.yml', 'Revise PR #9']
+    ]) {
+        for (const status of ['queued', 'pending', 'in_progress']) {
+            const { log, stdout } = failedPr({ [file]: [{ status, displayTitle }] });
+            assert.equal(log, '', `${displayTitle}, ${status}`);
+            assert.match(stdout, /Waiting on agent PR\(s\): #9/);
+        }
+    }
+});
+
+test('it is stuck once those runs have ended, or when they are for another PR', () => {
+    for (const run of [
+        { status: 'completed', displayTitle: 'Repair branch 4-x' },
+        { status: 'in_progress', displayTitle: 'Repair branch 4-x-more' },
+        { status: 'in_progress', displayTitle: 'Repair run 778' }
+    ]) {
+        const { log } = failedPr({ 'repair.yml': [run] });
+        assert.match(log, STUCK, JSON.stringify(run));
+        assert.match(log, /issue=5$/m);
+    }
+});
+
+test('a CI failure of a moment ago waits for its repair to appear', () => {
+    assert.equal(failedPr({ 'repair.yml': [] }, { minutes: 1 }).log, '');
+    assert.match(failedPr({ 'repair.yml': [] }, { minutes: 5 }).log, STUCK);
+});
+
+test('a repo without Repair and Revise calls the PR stuck at once', () => {
+    assert.match(failedPr({ 'repair.yml': null, 'revise.yml': null }, { minutes: 0 }).log, STUCK);
+});
+
+test('an error reading the repairs is not taken for a repo without them', () => {
+    const { log, stdout } = failedPr({ 'repair.yml': 'HTTP 502: Bad Gateway' });
+    assert.equal(log, '');
+    assert.match(stdout, /::warning::Couldn't read the runs of repair\.yml/);
+});
+
+test('a PR whose CI has not failed holds the queue until it has been idle for 2 hours', () => {
+    assert.equal(failedPr({}, { conclusion: 'success' }).log, '');
+    assert.match(failedPr({}, { conclusion: 'success', minutes: 130 }).log, STUCK);
+});
+
+test("the callers' run names are the ones the queue looks for", () => {
+    const caller = file => fs.readFileSync(new URL(`../templates/callers/${file}`, import.meta.url), 'utf8');
+    for (const name of ["'Repair branch {0}'", "'Repair run {0}'"]) assert.ok(caller('repair.yml').includes(name), name);
+    for (const name of ["'Revise PR #{0}'", "'Revise branch {0}'"]) assert.ok(caller('revise.yml').includes(name), name);
 });

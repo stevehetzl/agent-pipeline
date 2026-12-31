@@ -119,26 +119,27 @@ test('a CI failure of a moment ago waits for its repair to appear', () => {
 
 test('a repair that ended soon after CI failed leaves the PR stuck, not waiting for another (#62)', () => {
     const repair = (more, o) => failedPr({
-        'repair.yml': [{ databaseId: 88, status: 'completed', conclusion: 'success', displayTitle: 'Repair branch 4-x', updatedAt: ago(1), ...more }]
+        'repair.yml': [{ databaseId: 88, status: 'completed', conclusion: 'success', displayTitle: 'Repair branch 4-x', createdAt: ago(1), ...more }]
     }, { minutes: 2, ...o });
     const { log } = repair({});
     assert.match(log, STUCK);
     assert.match(log, /issue=5$/m);
     assert.match(repair({ conclusion: 'failure' }).log, STUCK);
     // Not this failure's repair: one of an earlier failure, one skipped after a run that passed, another PR's
-    assert.equal(repair({ updatedAt: ago(10) }).log, '');
+    assert.equal(repair({ createdAt: ago(10) }).log, '');
+    assert.equal(repair({ createdAt: ago(10) }, { ended: '88' }).log, '');
     assert.equal(repair({ conclusion: 'skipped' }).log, '');
     assert.equal(repair({ displayTitle: 'Repair branch 6-y' }).log, '');
 });
 
 test('the repair whose end started the queue counts as ended, even if the run list is behind', () => {
-    const runs = { 'repair.yml': [{ databaseId: 88, status: 'in_progress', conclusion: '', displayTitle: 'Repair branch 4-x', updatedAt: ago(2) }] };
+    const runs = { 'repair.yml': [{ databaseId: 88, status: 'in_progress', conclusion: '', displayTitle: 'Repair branch 4-x', createdAt: ago(1) }] };
     assert.equal(failedPr(runs, { minutes: 1 }).log, '');
     assert.match(failedPr(runs, { minutes: 1, ended: '88' }).log, STUCK);
 });
 
 test('a repair that pushed a fix still holds the queue, while CI runs on the new commit', () => {
-    const runs = { 'repair.yml': [{ databaseId: 88, status: 'completed', conclusion: 'success', displayTitle: 'Repair branch 4-x', updatedAt: ago(0) }] };
+    const runs = { 'repair.yml': [{ databaseId: 88, status: 'completed', conclusion: 'success', displayTitle: 'Repair branch 4-x', createdAt: ago(0) }] };
     for (const more of [{}, { CI: [] }]) {
         const { log, stdout } = failedPr({ ...runs, ...more }, { minutes: 0, conclusion: '', ended: '88' });
         assert.equal(log, '');
@@ -146,10 +147,11 @@ test('a repair that pushed a fix still holds the queue, while CI runs on the new
     }
 });
 
-test("the end of a repair wakes the queue, and a skipped one stays out of the queue's group", () => {
+test("the end of Repair or Revise wakes the queue, and a skipped one stays out of the queue's group", () => {
     const caller = file => fs.readFileSync(new URL(`../templates/callers/${file}`, import.meta.url), 'utf8');
-    assert.match(caller('agent-queue.yml'), /workflow_run:.*\n +workflows: \[Repair\]\n +types: \[completed\]/);
+    assert.match(caller('agent-queue.yml'), /workflow_run:.*\n +workflows: \[Repair, Revise\]\n +types: \[completed\]/);
     assert.match(caller('repair.yml'), /^name: Repair$/m);
+    assert.match(caller('revise.yml'), /^name: Revise$/m);
     assert.match(caller('agent-queue.yml'), /group: \$\{\{ github\.event\.workflow_run\.conclusion == 'skipped' && .* \|\| 'agent-queue' \}\}/);
     assert.match(read('agent-queue.yml'), /github\.event_name == 'workflow_run' && github\.event\.workflow_run\.conclusion != 'skipped'/);
 });

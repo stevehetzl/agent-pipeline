@@ -77,8 +77,8 @@ console.log(a.includes('+%s') ? Math.floor((d < 0 ? Date.now() : Date.parse(a[d 
     return { log: text('log'), output: text('output'), stdout: r.stdout };
 }
 
-export const queue = (issues, more = {}) =>
+export const queue = (issues, more = {}, env = {}) =>
     run(step(read('agent-queue.yml'), 'Start the next issue if nothing is in flight'), { issues, ...more }, {
         PROJECTS_TOKEN: '', PROJECT_NUMBER: '0', IMPLEMENT: 'implement.yml', CI_WORKFLOW: 'CI', REPAIR: 'repair.yml', REVISE: 'revise.yml',
-        DEFAULT_BRANCH: 'main', EVENT: 'schedule', PR_ACTION: '', PR_MERGED: '', PR_BRANCH: ''
+        DEFAULT_BRANCH: 'main', EVENT: 'schedule', PR_ACTION: '', PR_MERGED: '', PR_BRANCH: '', ENDED_RUN: '', ...env
     });

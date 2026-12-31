@@ -12,7 +12,9 @@
 #
 # A PR whose CI failed isn't stuck yet while Repair or Revise is on it (#59), so it holds the queue
 # until they end. Their runs are found by the callers' `run-name`, which names the branch or PR.
-# A repo without those two workflows calls the PR stuck at once.
+# A repo without those two workflows calls the PR stuck at once. The end of a Repair or Revise run wakes the
+# queue (#62): if it pushed a fix, the PR still holds the queue; if not, the PR is stuck. A Repair
+# started by hand or by a workflow (workflow_dispatch) may not, and then the schedule does.
 #
 # An issue waits, without being marked stuck, while an issue named in a line of its body like
 # `Blocked by #5` (or `Blocked by owner/repo#5, #7`) is open; an issue closing wakes the queue.
@@ -32,8 +34,9 @@
 # the schedule is only a safety net, and GitHub can delay it by hours.
 #
 # The caller holds the triggers (issues labeled/unlabeled/closed, pull_request closed/labeled,
-# workflow_dispatch, a schedule) and a `concurrency: agent-queue` group; see templates/callers/agent-queue.yml. The
-# github context here is the caller's, so the event checks below work unchanged.
+# workflow_run of Repair and Revise, workflow_dispatch, a schedule) and a `concurrency: agent-queue` group,
+# which a skipped one of those must stay out of; see templates/callers/agent-queue.yml. The github context
+# here is the caller's, so the event checks below work unchanged.
 name: Agent queue
 
 on:
@@ -80,6 +83,7 @@ jobs:
        (github.event.label.name == 'agent-stuck' || github.event.label.name == 'you') &&
        github.event.sender.login == github.repository_owner) ||
       (github.event_name == 'issues' && github.event.action == 'closed') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'skipped') ||
       (github.event_name == 'pull_request' &&
        contains(github.event.pull_request.labels.*.name, 'agent-pr'))
     runs-on: ubuntu-latest
@@ -104,6 +108,7 @@ jobs:
       PR_ACTION: ${{ github.event.action }}
       PR_MERGED: ${{ github.event.pull_request.merged }}
       PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+      ENDED_RUN: ${{ github.event.workflow_run.id }}
     steps:
       - name: Start the next issue if nothing is in flight
         run: |
@@ -137,17 +142,25 @@ jobs:
             titles=$(jq -nc --argjson pr "$1" --argjson ci "$2" '["Repair branch \($pr.headRefName)",
               "Repair run \($ci.databaseId)", "Revise branch \($pr.headRefName)", "Revise PR #\($pr.number)"]')
             for w in "$REPAIR" "$REVISE"; do
-              if ! runs=$(gh run list -R "$R" -w "$w" --limit 50 --json status,displayTitle 2>&1); then
+              if ! runs=$(gh run list -R "$R" -w "$w" --limit 50 \
+                   --json databaseId,status,conclusion,displayTitle,createdAt 2>&1); then
                 # The repo doesn't have this workflow. After any other error, wait for the next look
                 grep -q 'HTTP 404' <<<"$runs" && continue
                 echo "::warning::Couldn't read the runs of $w: $runs"
                 return 0
               fi
-              jq -e --argjson titles "$titles" 'any(.[]; .status != "completed" and
-                (.displayTitle | IN($titles[])))' <<<"$runs" >/dev/null && return 0
-              # Repair starts a moment after CI fails, so a fresh failure waits for it to appear
+              # The run whose end started this queue has ended, even if the list doesn't say so yet
+              runs=$(jq -c --argjson titles "$titles" --arg ended "$ENDED_RUN" '[.[] |
+                select(.displayTitle | IN($titles[])) |
+                if "\(.databaseId)" == $ended then .status = "completed" else . end]' <<<"$runs")
+              jq -e 'any(.[]; .status != "completed")' <<<"$runs" >/dev/null && return 0
+              # Repair starts a moment after CI fails, so a fresh failure waits for it to appear,
+              # unless this failure's has already ended (#62: nothing would start the queue again). It was
+              # created after the failure, give or take GitHub's clocks; an earlier failure's was before.
+              # Repair is skipped after a run that passed, so a skipped one doesn't count
               if [ "$w" = "$REPAIR" ]; then
-                jq -e 'now - (.updatedAt | fromdate) < 180' <<<"$2" >/dev/null && return 0
+                jq -e --argjson runs "$runs" '(.updatedAt | fromdate) as $failed | now - $failed < 180 and
+                  (any($runs[]; .conclusion != "skipped" and (.createdAt | fromdate) >= $failed - 5) | not)' <<<"$2" >/dev/null && return 0
               fi
             done
             return 1

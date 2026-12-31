@@ -111,8 +111,8 @@ jobs:
           fi
           jq -e '.labels | map(.name) | index("agent")' <<<"$info" >/dev/null ||
             fail "has no agent label"
-          if jq -e '.labels | map(.name) | (index("agent-stuck") or index("you"))' <<<"$info" >/dev/null; then
-            fail "is labelled agent-stuck or you"
+          if jq -e '.labels | map(.name) | (index("agent-stuck") or index("you") or index("in-session"))' <<<"$info" >/dev/null; then
+            fail "is labelled agent-stuck, you or in-session"
           fi
           # The `workflows` label counts only from the owner or a workflow, never from an agent
           workflows=false

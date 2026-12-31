@@ -84,6 +84,7 @@ test('the labels cover what the workflows use', () => {
         'needs-owner',
         'hold',
         'you',
+        'in-session',
         'dependencies',
         'security',
         'bug'

@@ -176,3 +176,12 @@ test("the callers' run names are the ones the queue looks for", () => {
     for (const name of ["'Repair branch {0}'", "'Repair run {0}'"]) assert.ok(caller('repair.yml').includes(name), name);
     for (const name of ["'Revise PR #{0}'", "'Revise branch {0}'"]) assert.ok(caller('revise.yml').includes(name), name);
 });
+
+test('an issue a chat session is working on is skipped, and removing the label wakes the queue (#64)', () => {
+    const labelled = (...labels) => ({ meta: { labels: labels.map(name => ({ name })) } });
+    assert.equal(queue({ 5: 'x' }, labelled('agent', 'in-session')).log, '');
+    assert.match(queue({ 5: 'x' }, labelled('agent')).log, /issue=5$/m);
+    assert.match(read('agent-queue.yml'), /contains\(fromJSON\('\["agent-stuck", "you", "in-session"\]'\), github\.event\.label\.name\)/);
+    // One started by hand is refused too
+    assert.match(read('implement.yml'), /index\("agent-stuck"\) or index\("you"\) or index\("in-session"\)/);
+});

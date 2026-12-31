@@ -161,6 +161,7 @@ export const LABELS = [
     ['needs-owner', 'fbca04', 'Waiting for the owner to merge or decide'],
     ['hold', '000000', "Don't auto-merge: needs the owner"],
     ['you', 'f9d0c4', 'A person has to do this'],
+    ['in-session', '1d76db', "A chat session is working on this in a worktree; don't assign an agent"],
     ['dependencies', '0366d6', 'Dependency updates'],
     ['security', 'ee0701', 'Security fix or triage'],
     ['bug', 'd73a4a', "Something isn't working"],

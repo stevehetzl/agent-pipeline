@@ -18,7 +18,7 @@ concurrency and its settings (`with:`); copy them from [`templates/callers/`](te
 
 | Workflow       | What it does                                                                               | Caller runs on                                     |
 | -------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------- |
-| `agent-queue`  | Starts `implement` on the next `agent` issue, in board order, one at a time; waits on `Blocked by #N`; `Changes .github/workflows/` → `workflows`; `Needs a local session` → `you` | issue labelled or closed, `agent-stuck`/`you` removed, agent PR closed/labelled, workflow_run of Repair and Revise, schedule |
+| `agent-queue`  | Starts `implement` on the next `agent` issue, in board order, one at a time; waits on `Blocked by #N`; `Changes .github/workflows/` → `workflows`; `Needs a local session` → `you`; skips `in-session` (a chat session has it) | issue labelled or closed, `agent-stuck`/`you`/`in-session` removed, agent PR closed/labelled, workflow_run of Repair and Revise, schedule |
 | `implement`    | The agent works one issue: branch, change, checks, PR labelled `agent-pr`                  | dispatch (`issue`), from the queue                 |
 | `review`       | Claude reviews each PR (inline comments, the issue's "Done when"), labels the verdict      | pull_request                                       |
 | `automerge`    | Merges a PR when CI passed and the review said `review-ok`; parks held paths `needs-owner` | workflow_run of CI and Review, push, dispatch      |
@@ -58,7 +58,7 @@ merge).
   `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`); optionally `PROJECTS_TOKEN`, a
   classic token with the `project` scope, to work issues in board order;
 - the labels `agent`, `agent-pr`, `agent-stuck`, `agent-found`, `agent-fix`, `workflows`, `no-resolve`,
-  `review-ok`, `review-changes`, `needs-owner`, `hold`, `you`, `dependencies`, `security`, `triaged`, and
+  `review-ok`, `review-changes`, `needs-owner`, `hold`, `you`, `in-session`, `dependencies`, `security`, `triaged`, and
   the types `bug`, `enhancement`, `chore`, `documentation`;
 - "Allow auto-merge" and "Automatically delete head branches", and a ruleset on the default
   branch that requires a PR with CI passing;

@@ -3,7 +3,7 @@ name: Agent queue
 
 on:
   issues:
-    # closed: an issue another one is blocked by; unlabeled: agent-stuck or you removed (a retry)
+    # closed: an issue another one is blocked by; unlabeled: agent-stuck, you or in-session removed
     types: [labeled, unlabeled, closed]
   pull_request:
     types: [closed, labeled]
